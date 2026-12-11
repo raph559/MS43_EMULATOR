@@ -9,6 +9,7 @@ It runs the real firmware, unmodified: stock MS430069-family software, MS43X001,
 
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
 [![.NET 10](https://img.shields.io/badge/.NET-10-512BD4.svg)](https://dotnet.microsoft.com/)
+[![Support on Ko-fi](https://img.shields.io/badge/Support%20on%20Ko--fi-343B45?logo=kofi&logoColor=FF5E5B)](https://ko-fi.com/raph559)
 
 [What it does](#what-it-does) · [Quick start](#quick-start) · [Drives and checks](#drives-and-checks) · [Compare two bins](#compare-two-bins) · [Build and test](#build-and-test) · [Reference](docs/reference.md)
 
