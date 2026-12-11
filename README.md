@@ -11,7 +11,7 @@ It runs the real firmware, unmodified: stock MS430069-family software, MS43X001,
 [![.NET 10](https://img.shields.io/badge/.NET-10-512BD4.svg)](https://dotnet.microsoft.com/)
 [![Support on Ko-fi](https://img.shields.io/badge/Support%20on%20Ko--fi-343B45?logo=kofi&logoColor=FF5E5B)](https://ko-fi.com/raph559)
 
-[What it does](#what-it-does) · [Quick start](#quick-start) · [Drives and checks](#drives-and-checks) · [Compare two bins](#compare-two-bins) · [Build and test](#build-and-test) · [Reference](docs/reference.md)
+[What it does](#what-it-does) · [Quick start](#quick-start) · [Drives and checks](#drives-and-checks) · [Compare two bins](#compare-two-bins) · [Build and test](#build-and-test) · [Reference](docs/reference.md) · [Buy me a coffee](#buy-me-a-coffee)
 
 </div>
 
@@ -163,6 +163,14 @@ This project is one of three that work together:
 
 Bug reports and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). Never attach a bin to an issue
 or a pull request: describe it (firmware, SHA-256) instead.
+
+## Buy me a coffee
+
+If MS43 Emulator helped you catch a bug on your PC before it reached your car,
+you can [buy me a coffee on Ko-fi](https://ko-fi.com/raph559). ☕
+
+I work on these tools in my spare time. Your support helps cover spare ECUs, cables and other test equipment.
+All three MS43 projects are free and open source.
 
 ## License
 
