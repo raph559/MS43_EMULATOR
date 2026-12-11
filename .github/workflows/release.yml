@@ -49,3 +49,8 @@ jobs:
             artifacts/MS43Emulator-${{ github.ref_name }}-win-x64.zip
             artifacts/MS43Emulator-${{ github.ref_name }}-linux-x64.zip
           fail_on_unmatched_files: true
+
+  # Releases created with GITHUB_TOKEN do not trigger the release event.
+  support:
+    needs: release
+    uses: ./.github/workflows/release-support.yml

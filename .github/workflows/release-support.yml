@@ -1,0 +1,55 @@
+name: Release support
+
+on:
+  release:
+    types: [published, edited]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: write
+
+jobs:
+  support:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Append the Ko-fi section to published release notes
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          FOOTER: |-
+            ### ☕ Buy me a coffee
+
+            If you find this project useful, consider supporting its development. Every coffee helps cover spare ECUs, testing hardware and future improvements.
+
+            [![Support me on Ko-fi](https://img.shields.io/badge/Support%20me%20on%20Ko--fi-FF5E5B?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/raph559)
+        with:
+          script: |
+            const api = github.rest.repos;
+            const repo = context.repo;
+            let ids;
+            if (context.payload.release) {
+              ids = [context.payload.release.id];
+            } else if (context.ref.startsWith('refs/tags/')) {
+              const tag = context.ref.slice('refs/tags/'.length);
+              const { data } = await api.getReleaseByTag({ ...repo, tag });
+              ids = [data.id];
+            } else {
+              // Run manually on the default branch to backfill existing releases.
+              const all = await github.paginate(api.listReleases, { ...repo, per_page: 100 });
+              ids = all.filter(r => !r.draft).map(r => r.id).reverse();
+            }
+
+            for (const release_id of ids) {
+              const target = { ...repo, release_id };
+              const { data: release } = await api.getRelease(target);
+              if (release.draft) continue;
+              const notes = release.body ?? '';
+              if (/^#{1,6} +(?:☕ +)?Buy me a coffee[ \t]*\r?$/im.test(notes)) {
+                core.info('Already present on release ' + release_id);
+                continue;
+              }
+              const body = notes.trimEnd() + (notes.trim() ? '\n\n' : '') + process.env.FOOTER;
+              await api.updateRelease({ ...target, body });
+              core.info('Updated release ' + release_id);
+            }
