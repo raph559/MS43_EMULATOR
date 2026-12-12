@@ -222,10 +222,10 @@ public static class V10Fixture
     /// A machine that runs the overlay's own entries with the engine running: 0C:1000 calls the DS2 0x6D handler and
     /// stops at 0C:1004, 0C:1010 enters housekeeping, which ends at 0D:80DE, and 0C:1020 calls the reader 0D:029A.
     /// </summary>
-    public static Machine Boot(byte[]? image = null)
+    public static Machine Boot(byte[]? image = null, int? housekeeping = null)
     {
         var bytes = image ?? Bytes; bytes.AsSpan(0x1FC8A, 4).CopyTo(bytes.AsSpan(0x41000));
-        var hk = Symbol("hk") & 0xFFFF;
+        var hk = (housekeeping ?? Symbol("hk")) & 0xFFFF;
         new byte[] { 0xFA, 0x0C, (byte)hk, (byte)(hk >> 8) }.CopyTo(bytes, 0x41010);
         new byte[] { 0xDA, 0x0D, 0x9A, 0x02 }.CopyTo(bytes, 0x41020);
         var m = Machine.Create(FlashImageBuilder.Raw(FirmwareImage.FromBytes(bytes)));

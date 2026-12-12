@@ -46,6 +46,13 @@ It was built to develop [MS43 Tuner](https://github.com/raph559/MS43_TUNER) and 
 ([MS43X001_CUSTOM](https://github.com/raph559/MS43X001_CUSTOM)): every overlay version ran here, on scripted
 drives, before it went near a car.
 
+### Overlay and flash tests
+
+The emulator identifies MS43X001 V10.5 and V11. V11 adds eight 16-bit VE tables. The tests execute
+the original selector, the two lookup paths and the blend on the emulated C167, including live edits,
+the RAM limit and fallback after a timeout. The optional `MachineOptions.ModelFlashChip` model lets tests
+exercise interrupted writes and restart behaviour. The default machine configuration is unchanged.
+
 ## What you need
 
 | For | You need |
@@ -136,6 +143,12 @@ and engine plant, the K-line, drives, checks, the compare and the live-tuning ov
 real bins read them from a `bins/` folder you point to with `MS43_BINS_ROOT`, and check each one's SHA-256; those
 bins are not published, so without them only the bin-free tests can run. The `StandardDrives` category (the long
 drives) takes about ten minutes more.
+
+To test V11 with your own input, set `MS43_X001_BIN` to the original supported 512 KiB file and
+`MS43_V11_BIN` to the result of building the same input with
+[MS43X001_CUSTOM](https://github.com/raph559/MS43X001_CUSTOM/tree/main/overlay) and `--version 11`.
+Run `dotnet test tests/Ms43Sim.Tests -c Release --filter FullyQualifiedName~OverlayV11Tests`.
+These tests skip when both paths are unset and use in-memory copies. They do not need a connected ECU.
 
 On a desktop PC the emulator runs at around 110 to 130 million C167 cycles a second, about 5 times faster than
 the real ECU; `check` of seven drives takes about half a minute with `--jobs 6`.
