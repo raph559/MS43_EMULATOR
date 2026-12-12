@@ -19,4 +19,10 @@ public sealed record MachineOptions
 
     /// <summary>The EEPROM's 2,048 bytes; null means blank, every word FFFFh [owner].</summary>
     public byte[]? EepromImage { get; init; }
+
+    /// <summary>
+    /// Model the flash chip's command set (<see cref="FlashChip"/>), so code can erase and program it. Off by default:
+    /// flash writes are then recorded and ignored, as every run before 2026-11-14 had them.
+    /// </summary>
+    public bool ModelFlashChip { get; init; }
 }

@@ -17,7 +17,7 @@ public static class MachineAssumptions
         $"external RAM: {options.ExternalRamBytes} bytes on CS2, mirrored inside a larger window",
         $"a chip-select window with no device reads {options.UnmodelledReadValue:X4}h [assumption]",
         "the reserved area 00'F200-00'F5FF reads 0000h and ignores writes [assumption]",
-        "flash writes are recorded and ignored: the AM29F400 command set (program, erase, status reads) is not modelled",
+        "flash writes are recorded and ignored unless a run sets ModelFlashChip: then the AM29F400BB command set (program, erase, status reads) takes commands through the CS1 window [inf] at the datasheet's typical times [ext]",
         "not modelled: the second CAN controller on CS4 (00'EE00, 16 KiB development units); its accesses go to the inventory",
         "no NMI source and no ILLBUS trap: the NMI pin and bus errors are not modelled",
         // reset state

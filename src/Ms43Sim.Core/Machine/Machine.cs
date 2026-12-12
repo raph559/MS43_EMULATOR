@@ -44,6 +44,8 @@ public sealed partial class Machine : ICpuHost
         Can = new CanModule(Scheduler, Interrupts, Events);
         Bus.AttachCan(Can);
         Bus.AttachDevice(3, Board.Latch);
+        if (options.ModelFlashChip)
+            Bus.ModelFlashChip(() => Cycles);
         Inventory.Context = () => (Cycles, Cpu.InstructionAddress);
         Events.Context = () => (Cycles, Cpu.InstructionAddress);
     }

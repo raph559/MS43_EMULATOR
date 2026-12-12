@@ -54,6 +54,23 @@ public sealed class PhysicalBus
 
     public void AttachDevice(int chipSelect, IExternalDevice device) => devices[chipSelect] = device;
 
+    /// <summary>The modelled flash chip, when a run asked for it (<see cref="MachineOptions.ModelFlashChip"/>); null otherwise.</summary>
+    public FlashChip? Chip { get; private set; }
+
+    /// <summary>
+    /// Puts the AM29F400BB's command set behind the flash: reads through CS0 and the CS1 window come from the chip (its
+    /// status while it is busy), and command and data cycles reach it through the CS1 window only. Without it, flash
+    /// writes are recorded and ignored.
+    /// </summary>
+    public void ModelFlashChip(Func<ulong> now)
+    {
+        Chip = new FlashChip(flash, now);
+        AttachDevice(1, new FlashChipWindow(Chip, log));
+    }
+
+    /// <summary>The flash contents now: the chip's array when it is modelled.</summary>
+    public byte[] FlashContents() => Chip?.Contents() ?? (byte[])flash.Clone();
+
     /// <summary>The on-chip CAN module that answers at 00'EF00-00'EFFF while XPEN is set.</summary>
     public void AttachCan(CanModule module) => can = module;
 
@@ -91,7 +108,7 @@ public sealed class PhysicalBus
             DataWatch?.Invoke(a, false);
         switch (Decode(a))
         {
-            case Region.Flash: return Word(flash, (int)(a & 0x7FFFF));
+            case Region.Flash: return Chip?.Read16((int)(a & 0x7FFFF)) ?? Word(flash, (int)(a & 0x7FFFF));
             case Region.ExternalRam: return Word(ExternalRam, (int)(a & (uint)externalRamMask));
             case Region.Iram: return Word(Iram, (int)(a - IramBase));
             case Region.Sfr:
@@ -113,7 +130,7 @@ public sealed class PhysicalBus
             DataWatch?.Invoke(a, false);
         switch (Decode(a))
         {
-            case Region.Flash: return flash[a & 0x7FFFF];
+            case Region.Flash: return Chip?.Read8((int)(a & 0x7FFFF)) ?? flash[a & 0x7FFFF];
             case Region.ExternalRam: return ExternalRam[a & (uint)externalRamMask];
             case Region.Iram: return Iram[a - IramBase];
             case Region.Sfr:
@@ -189,7 +206,7 @@ public sealed class PhysicalBus
         a &= 0xFFFFFF;
         return Decode(a) switch
         {
-            Region.Flash => Word(flash, (int)(a & 0x7FFFF)),
+            Region.Flash => Chip?.PeekArray16((int)(a & 0x7FFFE)) ?? Word(flash, (int)(a & 0x7FFFF)),
             Region.ExternalRam => Word(ExternalRam, (int)(a & (uint)externalRamMask)),
             Region.Iram => Word(Iram, (int)(a - IramBase)),
             Region.Sfr or Region.Esfr => sfrs.Peek(a),
@@ -206,7 +223,11 @@ public sealed class PhysicalBus
         a &= 0xFFFFFF;
         switch (Decode(a))
         {
-            case Region.Flash: SetWord(flash, (int)(a & 0x7FFFF), value); break;
+            case Region.Flash:
+                if (Chip is not null)
+                    throw new InvalidOperationException("The modelled flash chip is changed only through its commands.");
+                SetWord(flash, (int)(a & 0x7FFFF), value);
+                break;
             case Region.ExternalRam: SetWord(ExternalRam, (int)(a & (uint)externalRamMask), value); break;
             case Region.Iram: SetWord(Iram, (int)(a - IramBase), value); break;
             case Region.Sfr or Region.Esfr: sfrs.Poke(a, value); break;
