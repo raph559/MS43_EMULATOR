@@ -15,7 +15,9 @@ namespace Ms43Sim.Core;
 /// declared in the report). The serial-line task T10ms:08h (09:FAAE) re-arms its own 10 ms timer, E3AE,
 /// with F904: one tick while the K-line is idle, four (F910) to hold the reply to a DS2 connect (plan 5
 /// Task 4). Its gap is judged by the period it armed, read from E3AE when it returns to 0E:05C8, and not
-/// at all while that is 0 (the timer is off);</item>
+/// at all while that is 0 (the timer is off). At 0E:0806–0812, Q3:27h tests [8C94h] &amp; [8E02h] &amp; 0200h
+/// and jumps to 0E:0844 to skip queueing 27h when non-zero; R2 suspends Q3:27h's deadline while skipped
+/// and restarts its first-run window when it becomes eligible again;</item>
 /// <item>R3: while F900 = 2 and the shaft turns at 150 rpm or more, a gap between runs of Q1:0Dh above
 /// three segment periods (20,000 / rpm ms) + 5 ms;</item>
 /// <item>R4: a flag newly set in FDF2 or FD84 &amp; 01C0h (both sticky), read every 10 ms, with the shaft
@@ -34,13 +36,16 @@ public sealed class SchedulerCheck() : CheckBase("scheduler")
     const uint Q1 = 0x0E0944, Q2 = 0x0E0976, Q3 = 0x0E09A8, Requests = 0x0E0910;
     const uint T5ms = 0x0E0116, T10ms = 0x0E05C4, T100ms = 0x0E075A, T1s = 0x0E08DA;
     const uint T10msReturn = 0x0E05C8, SerialTimer = 0xE3AE;                    // the 10 ms timers count down at E39E + 2 × id
+    const uint Task27Gate = 0x0E0806, Task27Branch = 0x0E0812;
     const int SerialTask = 0x08;
     const int CrankTask = 0x0D;
     const double HighRpm = 2_000;
+    static readonly (string Kind, int Id) Task27 = ("Q3", 0x27);
 
     static readonly byte[] CallDispatcher = { 0xDA, 0x0B, 0xAE, 0xFB };          // CALLS 0Bh, FBAEh
     static readonly byte[] ServiceWatchdog = { 0xA7, 0x58, 0xA7, 0xA7 };         // SRVWDT
     static readonly byte[] NextTimer = { 0x0D, 0x04 };                            // JMPR cc_UC, 0E:05D2: back from a 10 ms task
+    static readonly byte[] Task27GateBytes = { 0xF2, 0xF3, 0x94, 0x8C, 0x62, 0xF3, 0x02, 0x8E, 0x66, 0xF3, 0x00, 0x02, 0x3D, 0x18, 0xE7, 0xF8, 0x27, 0x00 };
 
     /// <summary>R2's periodic tasks: (kind, id) → period in ms.</summary>
     static readonly Dictionary<(string Kind, int Id), int> Periods = Build(
@@ -67,7 +72,8 @@ public sealed class SchedulerCheck() : CheckBase("scheduler")
             image.Bytes.Slice((int)(cpu & 0x7FFFF), bytes.Length).SequenceEqual(bytes);
         return new[] { Q1, Q2, Q3, Requests, T5ms, T10ms, T100ms, T1s }.All(site => Holds(image, site, CallDispatcher))
             && Holds(image, MainLoopService, ServiceWatchdog) && Holds(image, PowerDownService, ServiceWatchdog)
-            && Holds(image, T10msReturn, NextTimer);
+            && Holds(image, T10msReturn, NextTimer)
+            && Holds(image, Task27Gate, Task27GateBytes);
     }
 
     protected override void Start(Machine machine, int index)
@@ -79,7 +85,7 @@ public sealed class SchedulerCheck() : CheckBase("scheduler")
         }
         if (!Recognises(machine.Image.Image))
         {
-            NotEvaluated("the scheduler's hook sites (0E:0944, 0E:0976, 0E:09A8, 0E:0910, the four timer sites, 0E:05C8, 0E:0144, 0B:D9AC) are not the car file's");
+            NotEvaluated("the scheduler's hook sites (0E:0944, 0E:0976, 0E:09A8, 0E:0910, the four timer sites, 0E:05C8, 0E:0806, 0E:0144, 0B:D9AC) are not the car file's");
             return;
         }
         window = new Window(this, machine, index);
@@ -109,6 +115,8 @@ public sealed class SchedulerCheck() : CheckBase("scheduler")
         bool crankOverdue;
         ulong windowStart;                                                      // power-on, or the restart's first tooth
         bool engineStopped;
+        bool task27Skipped;
+        ulong task27EligibleSince;
 
         public Window(SchedulerCheck check, Machine machine, int index)
         {
@@ -134,6 +142,20 @@ public sealed class SchedulerCheck() : CheckBase("scheduler")
                 if ((m.Cpu.R(6) & 0xFF) == SerialTask)
                     armed[("T10ms", SerialTask)] = RunState.XramWord(m, SerialTimer) * 10;
             });
+            machine.OnInstruction(Task27Branch, m =>
+            {
+                if (m.Cpu.R(3) != 0)
+                {
+                    task27Skipped = true;
+                    ClearTask27State();
+                }
+                else if (task27Skipped)
+                {
+                    task27Skipped = false;
+                    task27EligibleSince = m.Cycles;
+                    ClearTask27State();
+                }
+            });
             Poll(5 * Ms);
             Flags(10 * Ms);
             machine.Scheduler.Schedule(0, "scheduler restart", () =>
@@ -149,11 +171,21 @@ public sealed class SchedulerCheck() : CheckBase("scheduler")
             });
         }
 
+        void ClearTask27State()
+        {
+            lastRun.Remove(Task27);
+            rpmAtRun.Remove(Task27);
+            overdue.Remove(Task27);
+            missed.Remove(Task27);
+        }
+
         /// <summary>The restart's first tooth: R2 and R3 start again as at power-on.</summary>
         void Restart()
         {
             engineStopped = false;
             windowStart = machine.Cycles;
+            task27Skipped = false;
+            task27EligibleSince = windowStart;
             lastRun.Clear();
             rpmAtRun.Clear();
             overdue.Clear();
@@ -197,6 +229,8 @@ public sealed class SchedulerCheck() : CheckBase("scheduler")
         {
             var now = machine.Cycles;
             var key = (kind, id);
+            if (key == Task27 && task27Skipped)
+                return;
             if (Watching && !powerDown)
             {
                 if (Period(key) is > 0 and var period && lastRun.TryGetValue(key, out var before)
@@ -219,6 +253,7 @@ public sealed class SchedulerCheck() : CheckBase("scheduler")
 
         /// <summary>A task's period in ms: the one it armed at its last run, for a self-arming task, else its fixed one; 0 for none.</summary>
         int Period((string Kind, int Id) key) =>
+            key == Task27 && task27Skipped ? 0 :
             armed.TryGetValue(key, out var set) ? set : Periods.GetValueOrDefault(key);
 
         void Late((string Kind, int Id) key, int period, ulong before, ulong now) =>
@@ -257,14 +292,25 @@ public sealed class SchedulerCheck() : CheckBase("scheduler")
                 foreach (var (key, fixedPeriod) in Periods)
                 {
                     var period = Period(key);
+                    if (period == 0)
+                        continue;
                     if (lastRun.TryGetValue(key, out var before))
                     {
-                        if (period > 0 && now - before > Limit(period) && Judged(key) && overdue.Add(key))
+                        if (now - before > Limit(period) && Judged(key) && overdue.Add(key))
                             Late(key, period, before, now);
                     }
-                    else if (now > windowStart + (ulong)(2 * fixedPeriod + 1100) * Ms && missed.Add(key))
-                        check.Find($"R2 {key.Kind}:{key.Id:X2} first",
-                            $"R2: {key.Kind}:{key.Id:X2}h (every {fixedPeriod} ms) had not run {2 * fixedPeriod + 1100} ms after {(windowStart == 0 ? "power-on" : "the restart's first tooth")}");
+                    else
+                    {
+                        if (key == Task27 && task27EligibleSince != windowStart && Rpm() >= HighRpm)
+                        {
+                            task27EligibleSince = now;
+                            continue;
+                        }
+                        var since = key == Task27 ? task27EligibleSince : windowStart;
+                        if (now > since + (ulong)(2 * fixedPeriod + 1100) * Ms && missed.Add(key))
+                            check.Find($"R2 {key.Kind}:{key.Id:X2} first",
+                                $"R2: {key.Kind}:{key.Id:X2}h (every {fixedPeriod} ms) had not run {2 * fixedPeriod + 1100} ms after {(since == 0 ? "power-on" : key == Task27 && since != windowStart ? "becoming eligible" : "the restart's first tooth")}");
+                    }
                 }
                 var rpm = check.Context.Shaft?.Rpm ?? 0;
                 Above(now, rpm >= HighRpm);
