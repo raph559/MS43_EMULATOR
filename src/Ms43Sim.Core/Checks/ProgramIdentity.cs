@@ -74,6 +74,7 @@ public static class ProgramIdentity
 
     public const string Ms43X001LiveOverlayV105 = "db4acca302b8ae9f9431c04ea0737a5090ed4aac0c3ae8d188f6af9c7fa3e4d6";
     public const string Ms43X001LiveOverlayV11 = "f64375172bc4d215469c9fb9a25bac3a036cba7bdda7dcf754eea72c30697a02";
+    public const string Ms43X001LiveOverlayV111 = "74c8bf8694be7c6ae4552a1d483d7fd67fc001f03d88a39a86924ec9bad18597";
 
     static readonly byte[] PopsDefaults = [0x00, 0x14, 0x17, 0xB8, 0x32, 0x9E, 0x00, 0x14];
 
@@ -134,6 +135,7 @@ public static class ProgramIdentity
         Ms43X001LiveOverlayV104 => "MS43X001 live overlay V10.4",
         Ms43X001LiveOverlayV105 => "MS43X001 live overlay V10.5",
         Ms43X001LiveOverlayV11 => "MS43X001 live overlay V11",
+        Ms43X001LiveOverlayV111 => "MS43X001 live overlay V11.1",
         _ => OfWithFlashedPops(image) switch
         {
             Ms43X001LiveOverlayV8 => "MS43X001 with the live-tuning overlay 8",
