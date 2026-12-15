@@ -48,10 +48,7 @@ drives, before it went near a car.
 
 ### Overlay and flash tests
 
-The emulator identifies MS43X001 V10.5 and V11. V11 adds eight 16-bit VE tables. The tests execute
-the original selector, the two lookup paths and the blend on the emulated C167, including live edits,
-the RAM limit and fallback after a timeout. The optional `MachineOptions.ModelFlashChip` model lets tests
-exercise interrupted writes and restart behaviour. The default machine configuration is unchanged.
+The emulator identifies MS43X001 V10.5, V11 and firmware `0.4` (`LTOV 11.1`, 1,264 B live RAM, 183-entry catalogue with 4-tier sparse VE zones). Set `MS43_X001_BIN` and `MS43_FW04_BIN` (or `MS43_V11_BIN`) to exercise the C167 VE selectors, blends, multi-tier zone priority, 8 simultaneous VEs, full-load zoned drives and second-CAN fence checks (`OverlayFw04Tests` and `OverlayV11Tests`). The optional `MachineOptions.ModelFlashChip` model lets tests exercise interrupted writes and restart behaviour. The default machine configuration is unchanged.
 
 ## What you need
 
