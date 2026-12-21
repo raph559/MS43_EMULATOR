@@ -75,6 +75,13 @@ public static class ProgramIdentity
     public const string Ms43X001LiveOverlayV105 = "db4acca302b8ae9f9431c04ea0737a5090ed4aac0c3ae8d188f6af9c7fa3e4d6";
     public const string Ms43X001LiveOverlayV11 = "f64375172bc4d215469c9fb9a25bac3a036cba7bdda7dcf754eea72c30697a02";
     public const string Ms43X001LiveOverlayV111 = "74c8bf8694be7c6ae4552a1d483d7fd67fc001f03d88a39a86924ec9bad18597";
+    public const string Ms43X001LiveOverlay05Live = "fe9bbc52e8b612406ae4d3b17b8adc47ae25302232c7e098d7776b422620ad26";
+    public const string Ms43X001LiveOverlay05Pedal = "9fc20edc0a29479f458801522b51831b6e22810baaee1fda7d5224669d06b12d";
+    public const string Ms43X001LiveOverlay05Bench = "6bde164901d507de419f6d75103533e35888c3534db2cf02a9594052d3e4daac";
+    public const string Ms43X001LiveOverlayV112 = "806af58bf0d988cbe8aeba834496172644764ed903f5fcafda76f68d0e839194";
+    public const string Ms43X001LiveOverlay06Live = "a930cfe11f23ff2a9aa285ae47fec691197628ecd6be187a152efa311944e154";
+    public const string Ms43X001LiveOverlay06Pedal = "0a391a45d51f28329c42e3e47bc17966923c3313ba965c464e917e9ceaf24675";
+    public const string Ms43X001LiveOverlay06Bench = "d7c24b5c198019806f16b0476fc6cb965b5a183edd87476863fffa85c59a2741";
 
     static readonly byte[] PopsDefaults = [0x00, 0x14, 0x17, 0xB8, 0x32, 0x9E, 0x00, 0x14];
 
@@ -136,6 +143,13 @@ public static class ProgramIdentity
         Ms43X001LiveOverlayV105 => "MS43X001 live overlay V10.5",
         Ms43X001LiveOverlayV11 => "MS43X001 live overlay V11",
         Ms43X001LiveOverlayV111 => "MS43X001 live overlay V11.1",
+        Ms43X001LiveOverlay05Live => "MS43X001 live overlay 0.5 (live switch)",
+        Ms43X001LiveOverlay05Pedal => "MS43X001 live overlay 0.5 (pedal switch)",
+        Ms43X001LiveOverlay05Bench => "MS43X001 live overlay 0.5 (bench switch)",
+        Ms43X001LiveOverlayV112 => "MS43X001 live overlay V11.2",
+        Ms43X001LiveOverlay06Live => "MS43X001 live overlay 0.6 (live switch)",
+        Ms43X001LiveOverlay06Pedal => "MS43X001 live overlay 0.6 (pedal switch)",
+        Ms43X001LiveOverlay06Bench => "MS43X001 live overlay 0.6 (bench switch)",
         _ => OfWithFlashedPops(image) switch
         {
             Ms43X001LiveOverlayV8 => "MS43X001 with the live-tuning overlay 8",
