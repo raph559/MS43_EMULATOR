@@ -1,0 +1,408 @@
+using System.Buffers.Binary;
+using Ms43Sim.Core;
+using Ms43Sim.Tests.Support;
+using Xunit.Abstractions;
+using static Ms43Sim.Tests.LiveTuning.V10Fixture;
+
+namespace Ms43Sim.Tests.LiveTuning;
+
+public sealed class Fw06FactAttribute : FactAttribute
+{
+    public Fw06FactAttribute() => Skip = OverlayFw06Tests.SkipReason;
+}
+
+public sealed class Fw06TheoryAttribute : TheoryAttribute
+{
+    public Fw06TheoryAttribute() => Skip = OverlayFw06Tests.SkipReason;
+}
+
+/// <summary>
+/// Firmware 0.6 (LTOV 11.2, magic 0xC0DD): adds 15 live-tunable tables (IDs 183..197) across 0D:022A, 0D:0B4A,
+/// 0D:0888, 0D:05B2 and 0D:06D6, expands W_BITMAP to 28 bytes (00E7A8..00E7C3, overflow slots 0..48), and
+/// integrates IDs 183 and 185 into the three-slot map switch (H4SW) when map switching is enabled.
+/// </summary>
+public sealed class OverlayFw06Tests(ITestOutputHelper output)
+{
+    const int PoolA = 0x1B90;
+
+    private sealed record ExtraMap(int Id, int Address, int Bytes, int Bits, int Rows, int Cols, int Site, int? DescFile);
+
+    private static readonly ExtraMap[] ExtraMaps =
+    [
+        new(183, 0x79F74, 12,  16, 6,  1,  0x4373E, null),     // ip_dri_n_sp_is__tco
+        new(184, 0x7A540, 12,  16, 6,  1,  0x436CE, null),     // ip_isapwm_dri__tco
+        new(185, 0x79F10, 12,  16, 6,  1,  0x4375E, null),     // ip_dri_acin_n_sp_is__tco
+        new(186, 0x7A35C, 12,  16, 6,  1,  0x436DE, null),     // ip_isapwm_acin__tco
+        new(187, 0x7A54C, 12,  16, 6,  1,  0x436FE, null),     // ip_isapwm_dri_acin__tco
+        new(188, 0x7BA30, 24,  16, 12, 1,  0x3108C, null),     // ip_pvs_isa_isapwm__isapwm
+        new(189, 0x7E8D4, 288, 16, 12, 12, 0x10224, 0x6C122),  // ip_tqi_pvs__n__pvs
+        new(190, 0x7BA6E, 288, 16, 12, 12, 0x106B4, 0x6C01E),  // ip_pvs_tqi__n__tqi
+        new(191, 0x776C6, 72,  8,  9,  8,  0x10B6C, 0x6C09E),  // ip_iga_tqr__n__maf
+        new(192, 0x7770E, 72,  8,  9,  8,  0x10B58, 0x6C14E),  // ip_iga_tqr_amt__n__maf
+        new(193, 0x78CC6, 96,  8,  12, 8,  0x45758, 0x6CF08),  // ip_ti_pvs__pvs__n
+        new(194, 0x78D26, 8,   8,  8,  1,  0x457AE, 0x6CF00),  // ip_ti_pvs_cr_ae__n
+        new(195, 0x78D2E, 8,   8,  8,  1,  0x457DC, 0x6CEEC),  // ip_ti_pvs_cr_pur__n
+        new(196, 0x78B2B, 8,   8,  8,  1,  0x45638, 0x6CF1C),  // ip_ti_cr_pos_fast_wf__n
+        new(197, 0x78B23, 8,   8,  8,  1,  0x45628, 0x6CF14),  // ip_ti_cr_neg_fast_wf__n
+    ];
+
+    private static string? Donor => Environment.GetEnvironmentVariable("MS43_X001_BIN");
+    private static string? Overlay => Environment.GetEnvironmentVariable("MS43_FW06_BIN");
+    internal static string? SkipReason => string.IsNullOrEmpty(Donor) || string.IsNullOrEmpty(Overlay)
+        ? "Set MS43_X001_BIN and MS43_FW06_BIN to run the firmware 0.6 tests." : null;
+
+    private static byte[] Original() => File.ReadAllBytes(Donor
+        ?? throw new InvalidOperationException("Set MS43_X001_BIN to the original donor."));
+    private static byte[] Image() => File.ReadAllBytes(Overlay
+        ?? throw new InvalidOperationException("Set MS43_FW06_BIN to the firmware 0.6 build."));
+
+    private static bool HasMapSwitch(byte[] image) =>
+        image[0x4B554] == (byte)'H' && image[0x4B555] == (byte)'4' &&
+        image[0x4B556] == (byte)'S' && image[0x4B557] == (byte)'W';
+
+    private static int HkAddress(byte[] image) =>
+        0xC0000 | BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(0x6E3E2));
+
+    private static Machine StartFw06(params (int At, byte[] Code)[] scratch)
+    {
+        var image = Image();
+        foreach (var (at, code) in scratch) code.CopyTo(image, at);
+        var machine = V10Fixture.Boot(image, HkAddress(image));
+        Accept(Command(machine, Open()));
+        return machine;
+    }
+
+    private static void Accept(byte[] result) =>
+        Assert.True(result[0] == 0xA0, Convert.ToHexString(result));
+
+    private static void Write(Machine m, byte id, byte[] map)
+    {
+        for (var i = 0; i < map.Length; i += 64)
+            Accept(Mutate(m, [0x6D, 2, id, (byte)(i >> 8), (byte)i, .. map.AsSpan(i, Math.Min(64, map.Length - i))]));
+    }
+
+    private static int PhysicalV112(int logical) => logical < 1040 ? 0x41B90 + logical : 0xE6E0 + logical - 1040;
+
+    private static byte[] Pattern(int bytes, int bits, int seed)
+    {
+        var data = new byte[bytes];
+        if (bits == 16)
+        {
+            ushort[] values = [0, 65535, 1, 32768, 65534, 16384, 42, 49152];
+            for (var at = 0; at < bytes; at += 2)
+                BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(at), (ushort)(values[(at / 2 + seed) % values.Length] ^ (seed * 37)));
+        }
+        else
+        {
+            byte[] values = [0, 255, 1, 128, 254, 64, 42, 192];
+            for (var at = 0; at < bytes; at++)
+                data[at] = (byte)(values[(at + seed) % values.Length] ^ (seed * 13));
+        }
+        return data;
+    }
+
+    [Fw06Fact]
+    public void HeaderIsMinorTwoWithMagicC0DDAnd198Tables()
+    {
+        var image = Image();
+        var name = ProgramIdentity.Name(TestImages.AsFlashed(image).Image);
+        Assert.NotNull(name);
+        Assert.True(name!.Contains("0.6") || name.Contains("V11.2"), name);
+        Assert.Equal(0x020B, BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(0x4B548)));
+        Assert.Equal(HasMapSwitch(image) ? 0xB55C : 0xB554, BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(0x4B54A)));
+        Assert.Equal(198, BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(0x4B550)));
+        Assert.Equal(0xC0DD, BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(0x4B552)));
+        Assert.Equal(1264, Free(StartFw06()));
+    }
+
+    [Fw06Fact]
+    public void All15NewReadersMatchStockInterpolationAndRegistersAcrossBothPoolsAndFallbacks()
+    {
+        var original = Original();
+        var image = Image();
+        var magic = BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(0x4B552));
+        Assert.Equal(0xC0DD, magic);
+        var cases = 0;
+        var overhead = new Dictionary<string, ulong>();
+
+        foreach (var map in ExtraMaps)
+        {
+            var descDpp1 = map.DescFile is { } df ? 0x4000 + (df & 0x3FFF) : (int?)null;
+            var changed = Pattern(map.Bytes, map.Bits, map.Id);
+
+            var locations = new List<(string Name, int Logical)> { ("poolA-0", 0), ("poolA-hi", (1036 - map.Bytes) & ~7) };
+            if (map.Bytes <= 192) locations.Add(("poolB", 1040));
+
+            foreach (var (locName, logical) in locations)
+            foreach (var extra in new[] { false, true })
+            foreach (var state in new[] { "uninitialised", "absent", "absent-indexed", "disabled", "expired", "stopped", "live" })
+            {
+                var physical = PhysicalV112(logical);
+                var live = state == "live";
+                var reference = original.ToArray();
+                if (live && map.DescFile is { } d)
+                {
+                    BinaryPrimitives.WriteUInt16LittleEndian(reference.AsSpan(d), (ushort)(physical % 0x4000));
+                    BinaryPrimitives.WriteUInt16LittleEndian(reference.AsSpan(d + 2), (ushort)(physical / 0x4000));
+                }
+
+                var actual = Direct(image.ToArray(), image.AsSpan(map.Site, 4).ToArray());
+                var expected = Direct(reference, original.AsSpan(map.Site, 4).ToArray());
+
+                foreach (var m in new[] { actual, expected })
+                {
+                    m.Bus.Poke16(0x41AB8, 0xA500);                                          // Slot 1 when H4SW is present
+                    m.Bus.Poke16(0xE6B0, state == "uninitialised" ? (ushort)0 : magic);
+                    m.Bus.Xram[0x6DB] = 255;                                                // W_DIR+35: no overflow
+                    m.Bus.Poke16(0xF900, state == "stopped" ? (ushort)0 : (ushort)2);
+                    m.Bus.Poke16(0xFD2C, 0x0400);
+                    m.Bus.Poke16(0xE2A6, state == "expired" ? (ushort)300 : (ushort)0);
+
+                    if (state != "absent")
+                    {
+                        var record = extra ? 0xE7A0u : 0xE6D8u;                             // slot 48 right before 28 B bitmap at 0xE7A8
+                        m.Bus.Poke16(record, (ushort)(map.Id << 8 | (state == "disabled" ? 2 : 3)));
+                        m.Bus.Poke16(record + 2, (ushort)(0xFF00 | (logical / 8)));
+                        if (extra)
+                        {
+                            m.Bus.Xram[0x6DB] = 48;
+                            m.Bus.Xram.AsSpan(0x7A8, 28).Clear();
+                            m.Bus.Xram[0x7A8 + map.Id / 8] = (byte)(1 << (map.Id % 8));
+                        }
+                    }
+
+                    if (state == "absent-indexed")
+                    {
+                        m.Bus.Poke16(0xE6D8, 0);
+                        m.Bus.Xram[0x6DB] = 48;
+                        m.Bus.Poke16(0xE7A0, 3);                                            // table 0 On, not this id
+                        m.Bus.Xram.AsSpan(0x7A8, 28).Clear();
+                        m.Bus.Xram[0x7A8] = 1;
+                    }
+
+                    if (logical >= 1040) changed.CopyTo(m.Bus.Xram, 0x6E0 + logical - 1040);
+                    else changed.CopyTo(m.Bus.ExternalRam, PoolA + logical);
+                }
+
+                for (var sample = 0; sample < 8; sample++)
+                {
+                    foreach (var m in new[] { actual, expected })
+                    {
+                        for (var r = 1; r < 16; r++) m.Cpu.SetR(r, (ushort)(0x9100 + r * 19));
+                        m.Cpu.SetR(0, 0xF780);
+                        m.Cpu.Psw = (ushort)(0x0040 | sample);
+
+                        if (descDpp1 is { } descriptorPointer)
+                        {
+                            m.Cpu.SetR(12, (ushort)descriptorPointer);
+                            m.Cpu.SetR(13, new ushort[] { 0, 12, 64, 140, 255, 1000, 32768, 65535 }[sample]);
+                            m.Cpu.SetR(14, new ushort[] { 0, 20, 96, 180, 255, 2500, 32768, 65535 }[sample]);
+                        }
+                        else
+                        {
+                            var pointer = ReferenceEquals(m, expected) && live ? physical : map.Address;
+                            m.Cpu.SetR(12, (ushort)(pointer % 0x4000));
+                            m.Cpu.SetR(13, (ushort)(pointer / 0x4000));
+                            var last = sample == 7;
+                            m.Bus.Poke16(0xFB6A, (ushort)((last ? map.Rows - 1 : sample % (map.Rows - 1)) << 8));
+                            m.Bus.Poke16(0xFB6C, (ushort)(map.Cols << 8));
+                            m.Bus.Poke16(0xE390, (ushort)(last || sample % 3 == 0 ? 0 : sample % 2 == 0 ? 0x7FFF : 0x4000));
+                            m.Bus.Poke16(0xE392, 0);
+                        }
+                    }
+
+                    var expectedStart = expected.Cycles;
+                    var actualStart = actual.Cycles;
+                    Execute(expected);
+                    Execute(actual);
+                    var extraCycles = (actual.Cycles - actualStart) - (expected.Cycles - expectedStart);
+                    overhead[state] = Math.Max(overhead.GetValueOrDefault(state), extraCycles);
+
+                    var ctx = $"id={map.Id} loc={locName} state={state} extra={extra} sample={sample}";
+                    for (var r = 0; r < 16; r++)
+                        Assert.True(expected.Cpu.R(r) == actual.Cpu.R(r), $"{ctx} R{r}: {expected.Cpu.R(r):X4} != {actual.Cpu.R(r):X4}");
+                    Assert.True(expected.Cpu.Psw == actual.Cpu.Psw, $"{ctx} PSW: {expected.Cpu.Psw:X4} != {actual.Cpu.Psw:X4}");
+                    Assert.Equal(expected.Cpu.Sp, actual.Cpu.Sp);
+                    for (var dpp = 0; dpp < 4; dpp++) Assert.Equal(expected.Cpu.Dpp(dpp), actual.Cpu.Dpp(dpp));
+                    Assert.Equal(expected.Sfrs.Read16(0xFE0C), actual.Sfrs.Read16(0xFE0C));
+                    Assert.Equal(expected.Sfrs.Read16(0xFE0E), actual.Sfrs.Read16(0xFE0E));
+                    cases++;
+                }
+            }
+        }
+
+        output.WriteLine($"{cases} full-register comparisons across all 15 firmware 0.6 tables.");
+        foreach (var (state, cycles) in overhead) output.WriteLine($"Max hook overhead, {state}: {cycles / 24.0:F3} us");
+    }
+
+    [Fw06Fact]
+    public void UnexpectedIncomingPointerFallsBackToStockReaderUntouched()
+    {
+        var original = Original();
+        var image = Image();
+        var magic = BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(0x4B552));
+
+        // 1. Direct curve adapter (ID 183, ip_dri_n_sp_is__tco) called with ID 184's address: must read ID 184 from flash.
+        {
+            var actual = Direct(image.ToArray(), image.AsSpan(0x4373E, 4).ToArray());
+            var expected = Direct(original.ToArray(), original.AsSpan(0x4373E, 4).ToArray());
+            foreach (var m in new[] { actual, expected })
+            {
+                m.Bus.Poke16(0xE6B0, magic);
+                m.Bus.Xram[0x6DB] = 255;
+                m.Bus.Poke16(0xF900, 2);
+                m.Bus.Poke16(0xFD2C, 0x0400);
+                m.Bus.Poke16(0xE6D8, (ushort)(183 << 8 | 3));
+                m.Bus.Poke16(0xE6DA, 0xFF00);
+                Array.Fill(m.Bus.ExternalRam, (byte)0x55, PoolA, 12);
+                m.Cpu.SetR(12, 0x2540); m.Cpu.SetR(13, 0x001E);                             // ID 184's flash address, not 183's
+                m.Bus.Poke16(0xFB6A, 0x0200); m.Bus.Poke16(0xFB6C, 0x0100); m.Bus.Poke16(0xE390, 0x4000);
+            }
+            Execute(expected); Execute(actual);
+            Assert.Equal(expected.Cpu.R(4), actual.Cpu.R(4));
+        }
+
+        // 2. Descriptor adapter (ID 191, ip_iga_tqr__n__maf) called with ID 192's descriptor: must read ID 192 from flash.
+        {
+            var actual = Direct(image.ToArray(), image.AsSpan(0x10B6C, 4).ToArray());
+            var expected = Direct(original.ToArray(), original.AsSpan(0x10B6C, 4).ToArray());
+            foreach (var m in new[] { actual, expected })
+            {
+                m.Bus.Poke16(0xE6B0, magic);
+                m.Bus.Xram[0x6DB] = 255;
+                m.Bus.Poke16(0xF900, 2);
+                m.Bus.Poke16(0xFD2C, 0x0400);
+                m.Bus.Poke16(0xE6D8, (ushort)(191 << 8 | 3));
+                m.Bus.Poke16(0xE6DA, 0xFF00);
+                Array.Fill(m.Bus.ExternalRam, (byte)0xAA, PoolA, 72);
+                m.Cpu.SetR(12, 0x414E); m.Cpu.SetR(13, 80); m.Cpu.SetR(14, 60);             // ID 192's descriptor, not 191's
+            }
+            Execute(expected); Execute(actual);
+            Assert.Equal(expected.Cpu.R(4), actual.Cpu.R(4));
+        }
+    }
+
+    [Fw06Theory]
+    [InlineData(183, 0x79F74, 12,  16, 0x4373E, null)]     // 0D:022A idle curve (H4SW switched)
+    [InlineData(185, 0x79F10, 12,  16, 0x4375E, null)]     // 0D:022A idle+AC curve (H4SW switched)
+    [InlineData(188, 0x7BA30, 24,  16, 0x3108C, null)]     // 0D:022A ICV delete curve
+    [InlineData(189, 0x7E8D4, 288, 16, 0x10224, 0x6C122)]  // 0D:0B4A torque map u16
+    [InlineData(190, 0x7BA6E, 288, 16, 0x106B4, 0x6C01E)]  // 0D:0888 torque->PVS map u16
+    [InlineData(191, 0x776C6, 72,  8,  0x10B6C, 0x6C09E)]  // 0D:05B2 torque spark retard u8
+    [InlineData(193, 0x78CC6, 96,  8,  0x45758, 0x6CF08)]  // 0D:05B2 tip-in map u8
+    [InlineData(196, 0x78B2B, 8,   8,  0x45638, 0x6CF1C)]  // 0D:06D6 fast WF decay curve u8
+    public void LiveLoadWritePatchWatchAndRevertWorkThroughTheProtocol(int id, int address, int bytes, int bits, int site, int? descFile)
+    {
+        var original = Original();
+        var image = Image();
+        var call = image.AsSpan(site, 4).ToArray();
+        var m = StartFw06((0x41040, call));
+
+        ushort CallRead()
+        {
+            m.Cpu.SetR(0, 0xF780);
+            if (descFile is { } df)
+            {
+                m.Cpu.SetR(12, (ushort)(0x4000 + (df & 0x3FFF)));
+                m.Cpu.SetR(13, 0);
+                m.Cpu.SetR(14, 0);
+            }
+            else
+            {
+                m.Cpu.SetR(12, (ushort)(address & 0x3FFF));
+                m.Cpu.SetR(13, (ushort)(address >> 14));
+                m.Bus.Poke16(0xFB6A, 0);
+                m.Bus.Poke16(0xFB6C, 0x0100);
+                m.Bus.Poke16(0xE390, 0);
+            }
+            m.Cpu.Jump(0x0C, 0x1040);
+            m.Run(100_000, x => x.Cpu.Address == 0xC1044);
+            Assert.Equal(0xC1044u, m.Cpu.Address);
+            return bits == 8 ? (ushort)(m.Cpu.R(4) & 0xFF) : m.Cpu.R(4);
+        }
+
+        Accept(Watch(m, (uint)address));
+        var flashVal = CallRead();
+        Assert.Equal((byte)1, Byte(m, Count));
+
+        var edited = original.AsSpan(address, bytes).ToArray();
+        if (bits == 16)
+            BinaryPrimitives.WriteUInt16LittleEndian(edited.AsSpan(0), (ushort)(flashVal ^ 0x1234));
+        else
+            edited[0] = (byte)(flashVal ^ 0x5A);
+
+        Accept(Mutate(m, Load((byte)id, 0)));
+        Write(m, (byte)id, edited);
+        Accept(Mutate(m, LiveOverlay.On((byte)id, LiveOverlay.Crc32(edited))));
+        Housekeeping(m, 0);
+
+        var expectedLive = bits == 16 ? (ushort)(flashVal ^ 0x1234) : (ushort)(flashVal ^ 0x5A);
+        Assert.Equal(expectedLive, CallRead());
+        Assert.Equal((byte)2, Byte(m, Count));
+
+        var patched = edited.AsSpan(0, 8).ToArray();
+        if (bits == 16)
+            BinaryPrimitives.WriteUInt16LittleEndian(patched.AsSpan(0), (ushort)(flashVal ^ 0x2468));
+        else
+            patched[0] = (byte)(flashVal ^ 0x3C);
+        Accept(Command(m, Patch((byte)id, 0, patched, Revision(m))));
+        var expectedPatched = bits == 16 ? (ushort)(flashVal ^ 0x2468) : (ushort)(flashVal ^ 0x3C);
+        Assert.Equal(expectedPatched, CallRead());
+        Assert.Equal((byte)3, Byte(m, Count));
+
+        Accept(Mutate(m, LiveOverlay.Revert()));
+        Assert.Equal(flashVal, CallRead());
+        Assert.Equal(1264, Free(m));
+    }
+
+    [Fw06Fact]
+    public void OverflowSlot48WorksSlot49IsRefusedAndAll15NewMapsFitTogether()
+    {
+        var original = Original();
+        var m = StartFw06();
+        var baseIds = new byte[] { 183, 184, 185, 186, 187 };
+        for (var i = 0; i < 5; i++) Accept(Mutate(m, Load(baseIds[i], i * 16)));
+
+        // Slot 49 would overlap the 28-byte bitmap at 0xE7A8..0xE7C3 -> refused (B0 04 Range).
+        var refused49 = Mutate(m, Load(188, 80, 49));
+        Assert.Equal(0xB0, refused49[0]);
+        Assert.Equal(0x04, refused49[1]);
+
+        // Slot 48 (0xE7A0..0xE7A7) is the highest valid overflow slot -> accepted.
+        Accept(Mutate(m, Load(188, 80, 48)));
+        Assert.Equal(1264 - 5 * 12 - 24 - 8 - 28, Free(m));
+        Accept(Mutate(m, LiveOverlay.Revert()));
+
+        // Load and switch On ALL 15 new tables simultaneously (932 data + 10*8 overflow + 28 bitmap = 1,040 B <= 1,264 B).
+        var offset = 0;
+        var extraSlot = 0;
+        for (var i = 0; i < ExtraMaps.Length; i++)
+        {
+            var map = ExtraMaps[i];
+            var raw = original.AsSpan(map.Address, map.Bytes).ToArray();
+            var slot = i < 5 ? (byte)255 : (byte)(extraSlot * 2);
+            if (i >= 5) extraSlot++;
+            Accept(Mutate(m, Load((byte)map.Id, offset, slot)));
+            Accept(Mutate(m, LiveOverlay.On((byte)map.Id, LiveOverlay.Crc32(raw))));
+            offset = (offset + map.Bytes + 7) & ~7;
+        }
+        Assert.Equal(1264 - 932 - 10 * 8 - 28, Free(m));
+        for (var id = 183; id <= 197; id++)
+            Assert.True((m.Bus.Xram[0x7A8 + id / 8] & (1 << (id % 8))) != 0, $"bitmap bit missing for id {id}");
+    }
+
+    [Fw06Fact]
+    public void EightFourSquareVeZonesStillFitWith28ByteBitmap()
+    {
+        var m = StartFw06();
+        // 7 x 144 B in Pool A (1008 B <= 1036 B), 1 x 144 B in Pool B (1040..1183), 3 overflow records (slots 36, 38, 40), 28 B bitmap.
+        for (var i = 0; i < 8; i++)
+        {
+            var zoneId = (byte)(151 + i * 4 + 1);
+            var offset = i < 7 ? i * 144 : 1040;
+            var slot = i < 5 ? (byte)255 : (byte)(36 + (i - 5) * 2);
+            Accept(Mutate(m, Load(zoneId, offset, slot)));
+        }
+        Assert.Equal(1264 - 8 * 144 - 3 * 8 - 28, Free(m));
+    }
+}
