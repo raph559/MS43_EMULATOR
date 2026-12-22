@@ -107,7 +107,7 @@ public sealed class OverlayFw06Tests(ITestOutputHelper output)
         var image = Image();
         var name = ProgramIdentity.Name(TestImages.AsFlashed(image).Image);
         Assert.NotNull(name);
-        Assert.True(name!.Contains("0.6") || name.Contains("V11.2"), name);
+        Assert.Contains("0.6", name);
         Assert.Equal(0x020B, BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(0x4B548)));
         Assert.Equal(HasMapSwitch(image) ? 0xB55C : 0xB554, BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(0x4B54A)));
         Assert.Equal(198, BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(0x4B550)));

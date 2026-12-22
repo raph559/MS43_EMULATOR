@@ -146,7 +146,7 @@ public static class ProgramIdentity
         Ms43X001LiveOverlay05Live => "MS43X001 live overlay 0.5 (live switch)",
         Ms43X001LiveOverlay05Pedal => "MS43X001 live overlay 0.5 (pedal switch)",
         Ms43X001LiveOverlay05Bench => "MS43X001 live overlay 0.5 (bench switch)",
-        Ms43X001LiveOverlayV112 => "MS43X001 live overlay V11.2",
+        Ms43X001LiveOverlayV112 => "MS43X001 live overlay 0.6 (single slot)",
         Ms43X001LiveOverlay06Live => "MS43X001 live overlay 0.6 (live switch)",
         Ms43X001LiveOverlay06Pedal => "MS43X001 live overlay 0.6 (pedal switch)",
         Ms43X001LiveOverlay06Bench => "MS43X001 live overlay 0.6 (bench switch)",
