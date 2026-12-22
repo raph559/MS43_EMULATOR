@@ -177,8 +177,9 @@ start seasoned                           # the EEPROM it expects: blank (default
 set coolant=90 oil=90 intake=33 ambient=20
 3 on                                     # DURATION MODE KEY=VALUE ...
 1.5 crank rpm=200
-6 idle
-10 drive gear=3 speed=40..80 pedal=15    # A..B ramps across the segment
+5.5 idle
+0.5 drive gear=3 speed=20..40 pedal=15   # A..B ramps across the segment
+10 drive gear=3 speed=40..80 pedal=15
 ```
 
 - **Modes:** `on` (key on, engine stopped), `crank` (the starter at `rpm=`), `idle` (plan 3's idle
@@ -194,6 +195,9 @@ set coolant=90 oil=90 intake=33 ambient=20
   (`AN0`…`AN15` but AN4/AN13, `muxA0`…`muxA7`, `muxB0`…`muxB7`), `silence=ID` (153, 613 or 615).
 - **In a drive segment:** `rpm` and `speed` both given are independent; one given, in gear with the
   clutch out, the gear ratio gives the other; otherwise the missing one holds.
+- **Ramp a running engine up:** the shaft takes a new speed at once. A step to 1.6 times the speed or more, just
+  before the crank wheel's missing teeth, hides the gap and the firmware reports the crank sensor (P0335),
+  whatever the bin.
 - **Mistakes are errors with their line:** an unknown key, a value out of range, a ramp on a key that
   cannot ramp, a pedal in a crank or idle, an off while moving or twice, an idle or drive before a
   crank, an on or crank while the engine may run, a stall without a running engine.

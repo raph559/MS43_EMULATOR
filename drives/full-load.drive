@@ -5,7 +5,8 @@ start seasoned
 set coolant=90 oil=90 intake=33 ambient=20
 3 on
 1.5 crank rpm=200
-6 idle
+5.5 idle
+0.5 drive gear=3 speed=20..50 pedal=15           # up from idle as a ramp: a step can hide the crank wheel's gap (P0335)
 8 drive gear=3 speed=50..150 pedal=95            # the pull
 2 drive gear=3 rpm=6900                          # just below the 7,008 rpm limiter: the steady full-load check
 1 drive gear=3 rpm=7100                          # past the limiter for 1 s, clear of 7,008 + 50: rev-limit judges the cut

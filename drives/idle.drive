@@ -6,6 +6,7 @@ set coolant=90 oil=90 intake=33 ambient=20
 1.5 crank rpm=200
 20 idle
 5 idle ac=1                            # the A/C request: the relay comes on; the idle flares and holds its 900 rpm (R9)
-3 drive gear=N rpm=2500 speed=0        # a blip in neutral at a standstill
+0.3 drive gear=N rpm=900..2500 speed=0 # a blip in neutral at a standstill, as a ramp: a step can hide the crank wheel's gap (P0335)
+2.7 drive gear=N rpm=2500 speed=0
 2 drive gear=N rpm=2500..900 speed=0   # eased back to idle, so the hand-off to the idle plant is gentle
 20 idle
