@@ -48,7 +48,7 @@ drives, before it went near a car.
 
 ### Overlay and flash tests
 
-The emulator identifies MS43X001 V10.5, V11, firmware `0.4` (`LTOV 11.1`), firmware `0.5` (`LTOV 11.1` + `H4SW` three-slot map switch), and firmware `0.6` (`LTOV 11.2`, 198-entry catalogue with 28-byte bitmap and 15 additional live-tunable tables, single-slot and `H4SW`). Set `MS43_X001_BIN` and `MS43_FW06_BIN` (or `MS43_FW04_BIN` / `MS43_V11_BIN`) to exercise the C167 readers, VE selectors, blends, multi-tier zone priority, 8 simultaneous VEs, full-load zoned drives and second-CAN fence checks (`OverlayFw06Tests`, `OverlayFw04Tests` and `OverlayV11Tests`). The optional `MachineOptions.ModelFlashChip` model lets tests exercise interrupted writes and restart behaviour. The default machine configuration is unchanged.
+The emulator identifies MS43X001 V10.5, V11, firmware `0.4`, firmware `0.5` (`H4SW` three-slot map switch) and firmware `0.6` (198-entry catalogue with 28-byte bitmap and 15 additional live-tunable tables, single-slot and `H4SW`). Set `MS43_X001_BIN` and `MS43_FW06_BIN` (or `MS43_FW04_BIN` / `MS43_V11_BIN`) to exercise the C167 readers, VE selectors, blends, multi-tier zone priority, 8 simultaneous VEs, full-load zoned drives and second-CAN fence checks (`OverlayFw06Tests`, `OverlayFw04Tests` and `OverlayV11Tests`). The optional `MachineOptions.ModelFlashChip` model lets tests exercise interrupted writes and restart behaviour. The default machine configuration is unchanged.
 
 ## What you need
 
