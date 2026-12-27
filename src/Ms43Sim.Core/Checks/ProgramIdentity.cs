@@ -82,6 +82,10 @@ public static class ProgramIdentity
     public const string Ms43X001LiveOverlay06Live = "a930cfe11f23ff2a9aa285ae47fec691197628ecd6be187a152efa311944e154";
     public const string Ms43X001LiveOverlay06Pedal = "0a391a45d51f28329c42e3e47bc17966923c3313ba965c464e917e9ceaf24675";
     public const string Ms43X001LiveOverlay06Bench = "d7c24b5c198019806f16b0476fc6cb965b5a183edd87476863fffa85c59a2741";
+    public const string Ms43X001LiveOverlay061Single = "a4f89ae78bf7dfcf94bb6a77575b729a1c0ade35d64fc460c556edd8af85d345";
+    public const string Ms43X001LiveOverlay061Live = "776aa1ee3e2fd2b5bc2ef63fc8ab469ac128c4a218427262003780005d3a5f99";
+    public const string Ms43X001LiveOverlay061Pedal = "0a540a4646bb61224fe24e22c66c78f270522c867696b0a51e690d5852234979";
+    public const string Ms43X001LiveOverlay061Bench = "8836da0490930e328375d600a22e7b1c8ff9e5b2014ca6ec50237fc8e5d98e31";
 
     static readonly byte[] PopsDefaults = [0x00, 0x14, 0x17, 0xB8, 0x32, 0x9E, 0x00, 0x14];
 
@@ -150,6 +154,10 @@ public static class ProgramIdentity
         Ms43X001LiveOverlay06Live => "MS43X001 live overlay 0.6 (live switch)",
         Ms43X001LiveOverlay06Pedal => "MS43X001 live overlay 0.6 (pedal switch)",
         Ms43X001LiveOverlay06Bench => "MS43X001 live overlay 0.6 (bench switch)",
+        Ms43X001LiveOverlay061Single => "MS43X001 live overlay 0.6.1 (single slot)",
+        Ms43X001LiveOverlay061Live => "MS43X001 live overlay 0.6.1 (live switch)",
+        Ms43X001LiveOverlay061Pedal => "MS43X001 live overlay 0.6.1 (pedal switch)",
+        Ms43X001LiveOverlay061Bench => "MS43X001 live overlay 0.6.1 (bench switch)",
         _ => OfWithFlashedPops(image) switch
         {
             Ms43X001LiveOverlayV8 => "MS43X001 with the live-tuning overlay 8",
