@@ -6,11 +6,6 @@ using static Ms43Sim.Tests.LiveTuning.V10Fixture;
 
 namespace Ms43Sim.Tests.LiveTuning;
 
-public sealed class Fw06FactAttribute : FactAttribute
-{
-    public Fw06FactAttribute() => Skip = OverlayFw06Tests.SkipReason;
-}
-
 public sealed class Fw06TheoryAttribute : TheoryAttribute
 {
     public Fw06TheoryAttribute() => Skip = OverlayFw06Tests.SkipReason;
@@ -20,6 +15,8 @@ public sealed class Fw06TheoryAttribute : TheoryAttribute
 /// Firmware 0.6 (LTOV 11.2, magic 0xC0DD): adds 15 live-tunable tables (IDs 183..197) across 0D:022A, 0D:0B4A,
 /// 0D:0888, 0D:05B2 and 0D:06D6, expands W_BITMAP to 28 bytes (00E7A8..00E7C3, overflow slots 0..48), and
 /// integrates IDs 183 and 185 into the three-slot map switch (H4SW) when map switching is enabled.
+/// Firmware 0.6.1 (LTOV 11.3, magic 0xC0DE) keeps all of it and adds the four full-load VANOS setpoint curves
+/// (IDs 198..201) through 0D:0262. Every test runs on each build it is given.
 /// </summary>
 public sealed class OverlayFw06Tests(ITestOutputHelper output)
 {
@@ -46,15 +43,40 @@ public sealed class OverlayFw06Tests(ITestOutputHelper output)
         new(197, 0x78B23, 8,   8,  8,  1,  0x45628, 0x6CF14),  // ip_ti_cr_neg_fast_wf__n
     ];
 
+    private static readonly ExtraMap[] FullLoadVanos =
+    [
+        new(198, 0x7635C, 16,  8,  16, 1,  0x33AD8, null),     // ip_cam_sp_ron98_in_fl__n
+        new(199, 0x76268, 16,  8,  16, 1,  0x33B04, null),     // ip_cam_sp_ron98_ex_fl__n
+        new(200, 0x76174, 16,  8,  16, 1,  0x33AE8, null),     // ip_cam_sp_e85_in_fl__n
+        new(201, 0x76080, 16,  8,  16, 1,  0x33B14, null),     // ip_cam_sp_e85_ex_fl__n
+    ];
+
+    private sealed record Release(string Name, string Variable, int Header, ushort Magic, int Tables, ExtraMap[] Maps);
+
+    private static readonly Release[] Releases =
+    [
+        new("0.6", "MS43_FW06_BIN", 0x020B, 0xC0DD, 198, ExtraMaps),
+        new("0.6.1", "MS43_FW061_BIN", 0x030B, 0xC0DE, 202, [.. ExtraMaps, .. FullLoadVanos]),
+    ];
+
     private static string? Donor => Environment.GetEnvironmentVariable("MS43_X001_BIN");
-    private static string? Overlay => Environment.GetEnvironmentVariable("MS43_FW06_BIN");
-    internal static string? SkipReason => string.IsNullOrEmpty(Donor) || string.IsNullOrEmpty(Overlay)
-        ? "Set MS43_X001_BIN and MS43_FW06_BIN to run the firmware 0.6 tests." : null;
+    private static string? PathOf(Release release) => Environment.GetEnvironmentVariable(release.Variable);
+    private static Release[] Given => Releases.Where(r => !string.IsNullOrEmpty(PathOf(r))).ToArray();
+    private static Release Of(string name) => Releases.Single(r => r.Name == name);
+    internal static string? SkipReason => string.IsNullOrEmpty(Donor) || Given.Length == 0
+        ? "Set MS43_X001_BIN, and MS43_FW06_BIN or MS43_FW061_BIN, to run the firmware 0.6 and 0.6.1 tests." : null;
+
+    public static IEnumerable<object[]> Builds => Given.Select(r => new object[] { r.Name });
+
+    /// <summary>One map per reader adapter, and every full-load VANOS curve.</summary>
+    public static IEnumerable<object[]> ProtocolCases => Given.SelectMany(r => r.Maps
+        .Where(m => m.Id is 183 or 185 or 188 or 189 or 190 or 191 or 193 or 196 or >= 198)
+        .Select(m => new object[] { r.Name, m.Id }));
 
     private static byte[] Original() => File.ReadAllBytes(Donor
         ?? throw new InvalidOperationException("Set MS43_X001_BIN to the original donor."));
-    private static byte[] Image() => File.ReadAllBytes(Overlay
-        ?? throw new InvalidOperationException("Set MS43_FW06_BIN to the firmware 0.6 build."));
+    private static byte[] Image(Release release) => File.ReadAllBytes(PathOf(release)
+        ?? throw new InvalidOperationException($"Set {release.Variable} to the firmware {release.Name} build."));
 
     private static bool HasMapSwitch(byte[] image) =>
         image[0x4B554] == (byte)'H' && image[0x4B555] == (byte)'4' &&
@@ -63,9 +85,9 @@ public sealed class OverlayFw06Tests(ITestOutputHelper output)
     private static int HkAddress(byte[] image) =>
         0xC0000 | BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(0x6E3E2));
 
-    private static Machine StartFw06(params (int At, byte[] Code)[] scratch)
+    private static Machine StartFw06(Release release, params (int At, byte[] Code)[] scratch)
     {
-        var image = Image();
+        var image = Image(release);
         foreach (var (at, code) in scratch) code.CopyTo(image, at);
         var machine = V10Fixture.Boot(image, HkAddress(image));
         Accept(Command(machine, Open()));
@@ -101,31 +123,33 @@ public sealed class OverlayFw06Tests(ITestOutputHelper output)
         return data;
     }
 
-    [Fw06Fact]
-    public void HeaderIsMinorTwoWithMagicC0DDAnd198Tables()
+    [Fw06Theory, MemberData(nameof(Builds))]
+    public void TheHeaderNamesTheRelease(string build)
     {
-        var image = Image();
+        var release = Of(build);
+        var image = Image(release);
         var name = ProgramIdentity.Name(TestImages.AsFlashed(image).Image);
         Assert.NotNull(name);
-        Assert.Contains("0.6", name);
-        Assert.Equal(0x020B, BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(0x4B548)));
+        Assert.Contains($" {release.Name} (", name);
+        Assert.Equal(release.Header, BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(0x4B548)));
         Assert.Equal(HasMapSwitch(image) ? 0xB55C : 0xB554, BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(0x4B54A)));
-        Assert.Equal(198, BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(0x4B550)));
-        Assert.Equal(0xC0DD, BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(0x4B552)));
-        Assert.Equal(1264, Free(StartFw06()));
+        Assert.Equal(release.Tables, BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(0x4B550)));
+        Assert.Equal(release.Magic, BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(0x4B552)));
+        Assert.Equal(1264, Free(StartFw06(release)));
     }
 
-    [Fw06Fact]
-    public void All15NewReadersMatchStockInterpolationAndRegistersAcrossBothPoolsAndFallbacks()
+    [Fw06Theory, MemberData(nameof(Builds))]
+    public void EveryNewReaderMatchesStockInterpolationAndRegistersAcrossBothPoolsAndFallbacks(string build)
     {
+        var release = Of(build);
         var original = Original();
-        var image = Image();
+        var image = Image(release);
         var magic = BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(0x4B552));
-        Assert.Equal(0xC0DD, magic);
+        Assert.Equal(release.Magic, magic);
         var cases = 0;
         var overhead = new Dictionary<string, ulong>();
 
-        foreach (var map in ExtraMaps)
+        foreach (var map in release.Maps)
         {
             var descDpp1 = map.DescFile is { } df ? 0x4000 + (df & 0x3FFF) : (int?)null;
             var changed = Pattern(map.Bytes, map.Bits, map.Id);
@@ -231,15 +255,16 @@ public sealed class OverlayFw06Tests(ITestOutputHelper output)
             }
         }
 
-        output.WriteLine($"{cases} full-register comparisons across all 15 firmware 0.6 tables.");
+        output.WriteLine($"{cases} full-register comparisons across the {release.Maps.Length} new tables of firmware {release.Name}.");
         foreach (var (state, cycles) in overhead) output.WriteLine($"Max hook overhead, {state}: {cycles / 24.0:F3} us");
     }
 
-    [Fw06Fact]
-    public void UnexpectedIncomingPointerFallsBackToStockReaderUntouched()
+    [Fw06Theory, MemberData(nameof(Builds))]
+    public void UnexpectedIncomingPointerFallsBackToStockReaderUntouched(string build)
     {
+        var release = Of(build);
         var original = Original();
-        var image = Image();
+        var image = Image(release);
         var magic = BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(0x4B552));
 
         // 1. Direct curve adapter (ID 183, ip_dri_n_sp_is__tco) called with ID 184's address: must read ID 184 from flash.
@@ -280,23 +305,40 @@ public sealed class OverlayFw06Tests(ITestOutputHelper output)
             Execute(expected); Execute(actual);
             Assert.Equal(expected.Cpu.R(4), actual.Cpu.R(4));
         }
+
+        // 3. Full-load VANOS adapters: each called with the next one's curve, which must come from the flash.
+        var curves = release.Maps.Where(m => m.Id >= 198).ToArray();
+        for (var i = 0; i < curves.Length; i++)
+        {
+            var (own, other) = (curves[i], curves[(i + 1) % curves.Length]);
+            var actual = Direct(image.ToArray(), image.AsSpan(own.Site, 4).ToArray());
+            var expected = Direct(original.ToArray(), original.AsSpan(own.Site, 4).ToArray());
+            foreach (var m in new[] { actual, expected })
+            {
+                m.Bus.Poke16(0xE6B0, magic);
+                m.Bus.Xram[0x6DB] = 255;
+                m.Bus.Poke16(0xF900, 2);
+                m.Bus.Poke16(0xFD2C, 0x0400);
+                m.Bus.Poke16(0xE6D8, (ushort)(own.Id << 8 | 3));
+                m.Bus.Poke16(0xE6DA, 0xFF00);
+                Array.Fill(m.Bus.ExternalRam, (byte)0x33, PoolA, 16);
+                m.Cpu.SetR(12, (ushort)(other.Address & 0x3FFF)); m.Cpu.SetR(13, (ushort)(other.Address >> 14));
+                m.Bus.Poke16(0xFB6A, 0x0900); m.Bus.Poke16(0xFB6C, 0x0100); m.Bus.Poke16(0xE390, 0x4000);
+            }
+            Execute(expected); Execute(actual);
+            Assert.Equal(expected.Cpu.R(4), actual.Cpu.R(4));
+        }
     }
 
-    [Fw06Theory]
-    [InlineData(183, 0x79F74, 12,  16, 0x4373E, null)]     // 0D:022A idle curve (H4SW switched)
-    [InlineData(185, 0x79F10, 12,  16, 0x4375E, null)]     // 0D:022A idle+AC curve (H4SW switched)
-    [InlineData(188, 0x7BA30, 24,  16, 0x3108C, null)]     // 0D:022A ICV delete curve
-    [InlineData(189, 0x7E8D4, 288, 16, 0x10224, 0x6C122)]  // 0D:0B4A torque map u16
-    [InlineData(190, 0x7BA6E, 288, 16, 0x106B4, 0x6C01E)]  // 0D:0888 torque->PVS map u16
-    [InlineData(191, 0x776C6, 72,  8,  0x10B6C, 0x6C09E)]  // 0D:05B2 torque spark retard u8
-    [InlineData(193, 0x78CC6, 96,  8,  0x45758, 0x6CF08)]  // 0D:05B2 tip-in map u8
-    [InlineData(196, 0x78B2B, 8,   8,  0x45638, 0x6CF1C)]  // 0D:06D6 fast WF decay curve u8
-    public void LiveLoadWritePatchWatchAndRevertWorkThroughTheProtocol(int id, int address, int bytes, int bits, int site, int? descFile)
+    [Fw06Theory, MemberData(nameof(ProtocolCases))]
+    public void LiveLoadWritePatchWatchAndRevertWorkThroughTheProtocol(string build, int id)
     {
+        var release = Of(build);
+        var (_, address, bytes, bits, _, _, site, descFile) = release.Maps.Single(m => m.Id == id);
         var original = Original();
-        var image = Image();
+        var image = Image(release);
         var call = image.AsSpan(site, 4).ToArray();
-        var m = StartFw06((0x41040, call));
+        var m = StartFw06(release, (0x41040, call));
 
         ushort CallRead()
         {
@@ -355,11 +397,12 @@ public sealed class OverlayFw06Tests(ITestOutputHelper output)
         Assert.Equal(1264, Free(m));
     }
 
-    [Fw06Fact]
-    public void OverflowSlot48WorksSlot49IsRefusedAndAll15NewMapsFitTogether()
+    [Fw06Theory, MemberData(nameof(Builds))]
+    public void OverflowSlot48WorksSlot49IsRefusedAndAllNewMapsFitTogether(string build)
     {
+        var release = Of(build);
         var original = Original();
-        var m = StartFw06();
+        var m = StartFw06(release);
         var baseIds = new byte[] { 183, 184, 185, 186, 187 };
         for (var i = 0; i < 5; i++) Accept(Mutate(m, Load(baseIds[i], i * 16)));
 
@@ -373,12 +416,13 @@ public sealed class OverlayFw06Tests(ITestOutputHelper output)
         Assert.Equal(1264 - 5 * 12 - 24 - 8 - 28, Free(m));
         Accept(Mutate(m, LiveOverlay.Revert()));
 
-        // Load and switch On ALL 15 new tables simultaneously (932 data + 10*8 overflow + 28 bitmap = 1,040 B <= 1,264 B).
+        // Load and switch On ALL new tables at once: 932 data + 10*8 overflow + 28 bitmap = 1,040 B on 0.6, and
+        // 996 + 14*8 + 28 = 1,136 B on 0.6.1, of 1,264 B.
         var offset = 0;
         var extraSlot = 0;
-        for (var i = 0; i < ExtraMaps.Length; i++)
+        for (var i = 0; i < release.Maps.Length; i++)
         {
-            var map = ExtraMaps[i];
+            var map = release.Maps[i];
             var raw = original.AsSpan(map.Address, map.Bytes).ToArray();
             var slot = i < 5 ? (byte)255 : (byte)(extraSlot * 2);
             if (i >= 5) extraSlot++;
@@ -386,15 +430,15 @@ public sealed class OverlayFw06Tests(ITestOutputHelper output)
             Accept(Mutate(m, LiveOverlay.On((byte)map.Id, LiveOverlay.Crc32(raw))));
             offset = (offset + map.Bytes + 7) & ~7;
         }
-        Assert.Equal(1264 - 932 - 10 * 8 - 28, Free(m));
-        for (var id = 183; id <= 197; id++)
+        Assert.Equal(1264 - (build == "0.6" ? 1040 : 1136), Free(m));
+        foreach (var id in release.Maps.Select(map => map.Id))
             Assert.True((m.Bus.Xram[0x7A8 + id / 8] & (1 << (id % 8))) != 0, $"bitmap bit missing for id {id}");
     }
 
-    [Fw06Fact]
-    public void EightFourSquareVeZonesStillFitWith28ByteBitmap()
+    [Fw06Theory, MemberData(nameof(Builds))]
+    public void EightFourSquareVeZonesStillFitWith28ByteBitmap(string build)
     {
-        var m = StartFw06();
+        var m = StartFw06(Of(build));
         // 7 x 144 B in Pool A (1008 B <= 1036 B), 1 x 144 B in Pool B (1040..1183), 3 overflow records (slots 36, 38, 40), 28 B bitmap.
         for (var i = 0; i < 8; i++)
         {
