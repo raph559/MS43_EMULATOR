@@ -36,7 +36,10 @@ jobs:
             out="artifacts/MS43Emulator-$TAG-$rid"
             dotnet publish src/Ms43Sim.Cli/Ms43Sim.Cli.csproj -c Release -r "$rid" --self-contained \
               -p:PublishSingleFile=true -p:DebugType=none -o "$out"
-            cp -r drives LICENSE README.md "$out/"
+            for file in LICENSE NOTICE.md LICENSES/GPL-3.0-only.txt; do
+              cmp "$file" "$out/$file"
+            done
+            cp -r drives README.md "$out/"
             (cd artifacts && zip -qr "MS43Emulator-$TAG-$rid.zip" "MS43Emulator-$TAG-$rid")
           done
 
