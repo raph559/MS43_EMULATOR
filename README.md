@@ -7,7 +7,7 @@
 A cycle-counted emulator of the MS43's Infineon C167CR and its board, with an engine and a car around it.<br>
 It runs the real firmware, unmodified: stock MS430069-family software, MS43X001, or your own patched bin.
 
-[![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
+[![MS43 Source Available License](https://img.shields.io/badge/license-MS43%20Source%20Available-blue.svg)](LICENSE)
 [![.NET 10](https://img.shields.io/badge/.NET-10-512BD4.svg)](https://dotnet.microsoft.com/)
 [![Support on Ko-fi](https://img.shields.io/badge/Support%20on%20Ko--fi-343B45?logo=kofi&logoColor=FF5E5B)](https://ko-fi.com/raph559)
 
@@ -186,10 +186,15 @@ If MS43 Emulator helped you catch a bug on your PC before it reached your car,
 you can [buy me a coffee on Ko-fi](https://ko-fi.com/raph559). ☕
 
 I work on these tools in my spare time. Your support helps cover spare ECUs, cables and other test equipment.
-All three MS43 projects are free and open source.
 
 ## License
 
-GPL-3.0-only ([LICENSE](LICENSE)). The emulator contains no ECU firmware. The C166 instruction set manual and
-the C167CR user's manual it was written from are Infineon's and are not included. MS43X001 is by the
-[MS4X project](https://github.com/ms4x-net/MS43X-Custom-Firmware); Siemens MS43 software belongs to its owners.
+MS43 Emulator is free to use at home and in a workshop under the [MS43 Source Available License 1.0](LICENSE).
+You can charge for testing, analysis and support. You need prior written permission to sell the software,
+include it in a paid bundle or charge for access, including hosted access and subscriptions.
+
+You can keep private changes or share a fork for free. When sharing changes, mark the fork as unofficial,
+keep the credits and notices, and give recipients the matching source under the same license.
+
+Earlier GPL grants remain valid, including [v0.6.5-rc.1](https://github.com/raph559/MS43_EMULATOR/blob/v0.6.5-rc.1/LICENSE).
+The firmware overlay and its test files retain their GPL terms. See [NOTICE.md](NOTICE.md) for exclusions.
