@@ -8,6 +8,12 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Ms43Sim.Core\Ms43Sim.Core.csproj" />
+    <None Include="..\..\LICENSE;..\..\NOTICE.md" Link="%(Filename)%(Extension)"
+          CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="..\..\LICENSES\GPL-3.0-only.txt" Link="LICENSES\GPL-3.0-only.txt"
+          CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <EmbeddedResource Include="..\..\LICENSE" LogicalName="MS43.LICENSE" />
+    <AssemblyMetadata Include="License" Value="MS43 Source Available License 1.0" />
   </ItemGroup>
 
 </Project>
