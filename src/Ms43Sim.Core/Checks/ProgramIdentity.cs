@@ -87,6 +87,12 @@ public static class ProgramIdentity
     public const string Ms43X001LiveOverlay061Pedal = "0a540a4646bb61224fe24e22c66c78f270522c867696b0a51e690d5852234979";
     public const string Ms43X001LiveOverlay061Bench = "8836da0490930e328375d600a22e7b1c8ff9e5b2014ca6ec50237fc8e5d98e31";
 
+    public const string Ms43X001LiveOverlay065Single = "cdbb134758ba337f3f4af3ea2af067dc0fccd84d2809c973fd25b2e5aaef13a4";
+    public const string Ms43X001LiveOverlay065Live = "f5906582fba9deb62334576c18d4efecedd0f5e76f929be9539f0632cb76b4e9";
+    public const string Ms43X001LiveOverlay065Pedal = "fb05528e779bebe5cc884a8e1acb8fe62d31232063c65f936292c017d778d96b";
+    public const string Ms43X001LiveOverlay065Bench = "439a14fd2964da53d54e89aab9f44513a234627c5b19c572a0881382b23c5cab";
+    public const string Ms43X001LiveOverlay065BenchBrake = "9bdc6fb73a31103138d8b6261e582fdccdd8a339c4bbd6628d3b8d25331863c1";
+
     static readonly byte[] PopsDefaults = [0x00, 0x14, 0x17, 0xB8, 0x32, 0x9E, 0x00, 0x14];
 
     /// <summary>V10's built settings: pops, pops stabs, the blip, its gears and tap, its gear ratios.</summary>
@@ -158,6 +164,11 @@ public static class ProgramIdentity
         Ms43X001LiveOverlay061Live => "MS43X001 live overlay 0.6.1 (live switch)",
         Ms43X001LiveOverlay061Pedal => "MS43X001 live overlay 0.6.1 (pedal switch)",
         Ms43X001LiveOverlay061Bench => "MS43X001 live overlay 0.6.1 (bench switch)",
+        Ms43X001LiveOverlay065Single => "MS43X001 live overlay 0.6.5 (single slot)",
+        Ms43X001LiveOverlay065Live => "MS43X001 live overlay 0.6.5 (live switch)",
+        Ms43X001LiveOverlay065Pedal => "MS43X001 live overlay 0.6.5 (pedal switch)",
+        Ms43X001LiveOverlay065Bench => "MS43X001 live overlay 0.6.5 (bench switch)",
+        Ms43X001LiveOverlay065BenchBrake => "MS43X001 live overlay 0.6.5 (bench switch, LC brake)",
         _ => OfWithFlashedPops(image) switch
         {
             Ms43X001LiveOverlayV8 => "MS43X001 with the live-tuning overlay 8",

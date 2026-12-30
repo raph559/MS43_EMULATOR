@@ -48,7 +48,13 @@ drives, before it went near a car.
 
 ### Overlay and flash tests
 
-The emulator identifies MS43X001 V10.5, V11, firmware `0.4`, firmware `0.5` (`H4SW` three-slot map switch), firmware `0.6` (198-entry catalogue with 28-byte bitmap and 15 additional live-tunable tables) and firmware `0.6.1` (202 entries, with the four full-load VANOS curves), the last two single-slot and `H4SW`. Set `MS43_X001_BIN`, `MS43_FW061_BIN` and `MS43_FW06_BIN` (or `MS43_FW04_BIN` / `MS43_V11_BIN`) to exercise the C167 readers, VE selectors, blends, multi-tier zone priority, 8 simultaneous VEs, full-load zoned drives and second-CAN fence checks (`OverlayFw06Tests`, `OverlayFw04Tests` and `OverlayV11Tests`). The optional `MachineOptions.ModelFlashChip` model lets tests exercise interrupted writes and restart behaviour. The default machine configuration is unchanged.
+The emulator identifies MS43X001 V10.5, V11, firmware `0.4`, firmware `0.5` (`H4SW` three-slot map switch), firmware `0.6` (198-entry catalogue with 28-byte bitmap and 15 additional live-tunable tables), firmware `0.6.1` (202 entries with the four full-load VANOS curves) and firmware `0.6.5` (203 entries with per-slot fixed boost PWM). All three support single-slot and `H4SW` builds. Set `MS43_X001_BIN`, `MS43_FW065_BIN`, `MS43_FW061_BIN` and `MS43_FW06_BIN` (or `MS43_FW04_BIN` / `MS43_V11_BIN`) to exercise the C167 readers, VE selectors, blends, multi-tier zone priority, 8 simultaneous VEs, full-load zoned drives and second-CAN fence checks (`OverlayFw06Tests`, `OverlayFw04Tests` and `OverlayV11Tests`). The optional `MachineOptions.ModelFlashChip` model lets tests exercise interrupted writes and restart behaviour. The default machine configuration is unchanged.
+
+With `MS43_FW065_BIN` set to an unmodified 0.6.5 build, `AutoBlip065Tests` checks the stock
+ASC1 decoder, the minimum speed and target under braking, missing and invalid samples, and
+wired-only cars. The fourth-to-third drive compares the target with the two speed inputs as
+the car slows from 90 to 60 km/h. The drive prescribes shaft speed, so it checks the target
+calculation only. Actual rev matching needs vehicle feedback.
 
 ## What you need
 

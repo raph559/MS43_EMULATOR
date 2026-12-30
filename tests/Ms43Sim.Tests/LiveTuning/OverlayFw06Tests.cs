@@ -6,6 +6,14 @@ using static Ms43Sim.Tests.LiveTuning.V10Fixture;
 
 namespace Ms43Sim.Tests.LiveTuning;
 
+public sealed class Launch065TheoryAttribute : TheoryAttribute
+{
+    public Launch065TheoryAttribute()
+    {
+        if (!OverlayFw06Tests.LaunchBuilds.Any()) Skip = "Set MS43_FW065_BIN, MS43_FW065_BENCH_BIN or MS43_FW065_BRAKE_BIN.";
+    }
+}
+
 public sealed class Fw06TheoryAttribute : TheoryAttribute
 {
     public Fw06TheoryAttribute() => Skip = OverlayFw06Tests.SkipReason;
@@ -16,7 +24,7 @@ public sealed class Fw06TheoryAttribute : TheoryAttribute
 /// 0D:0888, 0D:05B2 and 0D:06D6, expands W_BITMAP to 28 bytes (00E7A8..00E7C3, overflow slots 0..48), and
 /// integrates IDs 183 and 185 into the three-slot map switch (H4SW) when map switching is enabled.
 /// Firmware 0.6.1 (LTOV 11.3, magic 0xC0DE) keeps all of it and adds the four full-load VANOS setpoint curves
-/// (IDs 198..201) through 0D:0262. Every test runs on each build it is given.
+/// (IDs 198..201) through 0D:0262. Firmware 0.6.5 adds fixed boost duty (ID 202) through 0D:022A.
 /// </summary>
 public sealed class OverlayFw06Tests(ITestOutputHelper output)
 {
@@ -57,6 +65,8 @@ public sealed class OverlayFw06Tests(ITestOutputHelper output)
     [
         new("0.6", "MS43_FW06_BIN", 0x020B, 0xC0DD, 198, ExtraMaps),
         new("0.6.1", "MS43_FW061_BIN", 0x030B, 0xC0DE, 202, [.. ExtraMaps, .. FullLoadVanos]),
+        new("0.6.5", "MS43_FW065_BIN", 0x040B, 0xC0DF, 203,
+            [.. ExtraMaps, .. FullLoadVanos, new(202, 0x7D994, 24, 16, 12, 1, 0x4435E, null)]),
     ];
 
     private static string? Donor => Environment.GetEnvironmentVariable("MS43_X001_BIN");
@@ -64,7 +74,7 @@ public sealed class OverlayFw06Tests(ITestOutputHelper output)
     private static Release[] Given => Releases.Where(r => !string.IsNullOrEmpty(PathOf(r))).ToArray();
     private static Release Of(string name) => Releases.Single(r => r.Name == name);
     internal static string? SkipReason => string.IsNullOrEmpty(Donor) || Given.Length == 0
-        ? "Set MS43_X001_BIN, and MS43_FW06_BIN or MS43_FW061_BIN, to run the firmware 0.6 and 0.6.1 tests." : null;
+        ? "Set MS43_X001_BIN, and at least one of MS43_FW06_BIN, MS43_FW061_BIN or MS43_FW065_BIN." : null;
 
     public static IEnumerable<object[]> Builds => Given.Select(r => new object[] { r.Name });
 
@@ -121,6 +131,119 @@ public sealed class OverlayFw06Tests(ITestOutputHelper output)
                 data[at] = (byte)(values[(at + seed) % values.Length] ^ (seed * 13));
         }
         return data;
+    }
+
+    public static IEnumerable<object[]> LaunchBuilds
+    {
+        get
+        {
+            foreach (var name in new[] { "MS43_FW065_BIN", "MS43_FW065_BENCH_BIN", "MS43_FW065_BRAKE_BIN" })
+                if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name))) yield return [name];
+        }
+    }
+
+    [Launch065Theory, MemberData(nameof(LaunchBuilds))]
+    public void BrakeEntryIsIsolatedToTheBenchBuildAndKeepsTheOriginalExitConditions(string variable)
+    {
+        var image = File.ReadAllBytes(Environment.GetEnvironmentVariable(variable)!);
+        bool brake = variable == "MS43_FW065_BRAKE_BIN";
+        if (brake) Assert.Contains("LC brake", ProgramIdentity.Name(TestImages.AsFlashed(image).Image)!);
+        foreach (byte mode in new byte[] { 0, 1, 2 })
+        {
+            var config = OverlayFeatureTests.FeatureData(124);
+            config[0] = mode;
+            config.CopyTo(image, FeatureFixture.Address(124));
+            var m = V10Fixture.Boot(image, HkAddress(image));
+            // Run the original feature function, including the overlay's config and threshold readers.
+            void Check(byte switches, bool expected, byte speed = 0, byte pedal = 100, bool sport = true)
+            {
+                OverlayFeatureTests.Inputs(m, speed, pedal, sport: sport);
+                m.Bus.Poke16(0xFD2E, switches);
+                m.Cpu.Jump(0x0B, 0xFCF2);
+                m.Run(20_000, x => x.Cpu.Address == 0xBFD42);
+                Assert.Equal(0xBFD42u, m.Cpu.Address);
+                Assert.Equal((ushort)switches, m.Bus.Peek16(0xFD2E));
+                OverlayFeatureTests.Active(m, 124, expected);
+            }
+
+            var trigger = (byte)(brake ? 0x18 : 0x40);
+            Check(0, false);
+            Check(0x08, false);
+            Check(0x10, false);
+            Check((byte)(brake ? 0x40 : 0x18), false);
+            Check(trigger, false, speed: 1);
+            Check(trigger, false, pedal: 99);
+            if (mode == 2) Check(trigger, false, sport: false);
+            Check(trigger, mode != 0);
+            Check(0, mode != 0, speed: 29);
+            Check(0, false, speed: 30);
+            Check(trigger, mode != 0);
+            Check(0, false, pedal: 99);
+        }
+    }
+
+    [Fw06Theory, MemberData(nameof(Builds))]
+    public void AirCounterUsesItsOwnHistoryAndBothPathsCallAmbientPressure(string build)
+    {
+        if (build != "0.6.5") return;
+        var image = Image(Of(build));
+        var m = V10Fixture.Boot(image, HkAddress(image));
+        // A non-saturating sample used to skip the barometer. A cut used an unrelated R12 value.
+        m.Bus.Poke16(0x40FEA, 10);
+        m.Bus.Poke16(0x40FEC, 20);
+        m.Bus.Poke16(0xE324, 8);
+        foreach (var cut in new[] { false, true })
+        {
+            m.Bus.Poke16(0xFD2C, (ushort)(cut ? 0x1000 : 0));
+            m.Cpu.SetR(12, 0xCAFE);
+            m.Cpu.Jump(0x0D, 0x88EE);
+            m.Run(500, x => x.Cpu.Address == 0xD3D00 || x.Cpu.Address == 0xD8938);
+            Assert.Equal(0xD3D00u, m.Cpu.Address);
+            Assert.Equal(cut ? 12 : 10, m.Bus.Peek16(0x40FEA));
+            Assert.Equal(22, m.Bus.Peek16(0x40FEC));
+            m.Run(5_000, x => x.Cpu.Address == 0xD8938);
+            Assert.Equal(0xD8938u, m.Cpu.Address);
+        }
+    }
+
+    [Fw06Theory, MemberData(nameof(Builds))]
+    public void SwitchedFixedBoostReadsTheRightBankBeforeAndAfterALiveEdit(string build)
+    {
+        var release = Of(build);
+        if (release.Tables <= 202 || !HasMapSwitch(Image(release))) return;
+        var image = Image(release);
+        var addresses = new[] { 0x7D994, 0x720F8, 0x72110 };
+        for (int i = 0; i < addresses.Length; i++)
+            BinaryPrimitives.WriteUInt16LittleEndian(image.AsSpan(addresses[i]), (ushort)(1000 + i));
+        var m = V10Fixture.Boot(image, HkAddress(image));
+        Accept(Command(m, Open()));
+
+        ushort Read(ushort slot)
+        {
+            m.Bus.Poke16(0x41AB8, slot);
+            m.Bus.Poke16(0xFB6A, 0);
+            m.Bus.Poke16(0xFB6C, 0x0100);
+            m.Bus.Poke16(0xE390, 0);
+            m.Cpu.Jump(0x0C, 0x4356);
+            m.Run(20_000, x => x.Cpu.Address == 0xC4362);
+            Assert.Equal(0xC4362u, m.Cpu.Address);
+            return m.Cpu.R(4);
+        }
+
+        Assert.Equal(1000, Read(0xA500));
+        Assert.Equal(1001, Read(0xA501));
+        Assert.Equal(1002, Read(0xA502));
+        Assert.Equal(1000, Read(0xFFFF));
+        Assert.Equal(1001, Read(0xA501));
+        var edit = image.AsSpan(addresses[1], 24).ToArray();
+        BinaryPrimitives.WriteUInt16LittleEndian(edit, 1234);
+        Accept(Mutate(m, Load(202, 0)));
+        Write(m, 202, edit);
+        Accept(Mutate(m, LiveOverlay.On(202, LiveOverlay.Crc32(edit))));
+        Assert.Equal(1234, Read(0xA501));
+        Accept(Mutate(m, LiveOverlay.Revert()));
+        Assert.Equal(1001, Read(0xA501));
+        Assert.Equal(1002, Read(0xA502));
     }
 
     [Fw06Theory, MemberData(nameof(Builds))]
@@ -307,7 +430,7 @@ public sealed class OverlayFw06Tests(ITestOutputHelper output)
         }
 
         // 3. Full-load VANOS adapters: each called with the next one's curve, which must come from the flash.
-        var curves = release.Maps.Where(m => m.Id >= 198).ToArray();
+        var curves = release.Maps.Where(m => m.Id is >= 198 and <= 201).ToArray();
         for (var i = 0; i < curves.Length; i++)
         {
             var (own, other) = (curves[i], curves[(i + 1) % curves.Length]);
@@ -417,20 +540,23 @@ public sealed class OverlayFw06Tests(ITestOutputHelper output)
         Accept(Mutate(m, LiveOverlay.Revert()));
 
         // Load and switch On ALL new tables at once: 932 data + 10*8 overflow + 28 bitmap = 1,040 B on 0.6, and
-        // 996 + 14*8 + 28 = 1,136 B on 0.6.1, of 1,264 B.
+        // 996 + 14*8 + 28 = 1,136 B on 0.6.1. Firmware 0.6.5 adds 24 data bytes and one 8-byte record.
         var offset = 0;
         var extraSlot = 0;
         for (var i = 0; i < release.Maps.Length; i++)
         {
             var map = release.Maps[i];
             var raw = original.AsSpan(map.Address, map.Bytes).ToArray();
-            var slot = i < 5 ? (byte)255 : (byte)(extraSlot * 2);
+            // Allocate directory records from the top of pool B, leaving its start for curve data.
+            var slot = i < 5 ? (byte)255 : (byte)(48 - extraSlot * 2);
             if (i >= 5) extraSlot++;
+            // The final curve would straddle the four-byte gap between the two RAM pools.
+            if (offset < 1040 && offset + map.Bytes > 1036) offset = 1040;
             Accept(Mutate(m, Load((byte)map.Id, offset, slot)));
             Accept(Mutate(m, LiveOverlay.On((byte)map.Id, LiveOverlay.Crc32(raw))));
             offset = (offset + map.Bytes + 7) & ~7;
         }
-        Assert.Equal(1264 - (build == "0.6" ? 1040 : 1136), Free(m));
+        Assert.Equal(1264 - (release.Maps.Sum(m => m.Bytes) + (release.Maps.Length - 5) * 8 + 28), Free(m));
         foreach (var id in release.Maps.Select(map => map.Id))
             Assert.True((m.Bus.Xram[0x7A8 + id / 8] & (1 << (id % 8))) != 0, $"bitmap bit missing for id {id}");
     }
