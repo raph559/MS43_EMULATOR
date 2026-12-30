@@ -26,6 +26,12 @@ Those lines, with the code address, are the most useful part of a report.
 - Keep runs deterministic: the same bin and drive give the same output, byte for byte.
 - Do not loosen a check to make a run pass. If a check is wrong, show why in the pull request.
 
-By contributing you agree that your work is licensed under GPL-3.0-only, like the rest of the project. Only
-submit work you have the right to license that way: no firmware, no code or data from sources whose license
-does not allow it.
+## License of contributions
+
+You keep the copyright in your work. By submitting a new contribution to MS43 Emulator under these terms,
+you license it under the [MS43 Source Available License 1.0](LICENSE). You also authorize raph559 to
+grant the written exceptions described in section 5 for your contribution as part of MS43 Emulator.
+
+Submit only work you have the right to license this way. Keep separately licensed material distinct and
+document its origin and terms in [NOTICE.md](NOTICE.md). Do not submit ECU images or copy firmware
+into the emulator's code.
