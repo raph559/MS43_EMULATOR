@@ -6,30 +6,33 @@ using static Ms43Sim.Tests.LiveTuning.PopsWindowTests;
 
 namespace Ms43Sim.Tests.LiveTuning;
 
-public sealed class AutoBlip065FactAttribute : FactAttribute
+public sealed class AutoBlip065TheoryAttribute : TheoryAttribute
 {
-    public AutoBlip065FactAttribute()
+    public AutoBlip065TheoryAttribute()
     {
-        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MS43_FW065_BIN")))
-            Skip = "Set MS43_FW065_BIN to a firmware 0.6.5 build.";
+        if (!AutoBlip065Tests.Builds.Any()) Skip = "Set MS43_FW065_BIN or MS43_FW07_BIN to a firmware 0.6.5 or 0.7 build.";
     }
 }
 
+/// <summary>The blip's road speed since firmware 0.6.5: the lower of the wired signal and the CAN speed of the ASC.</summary>
 public sealed class AutoBlip065Tests
 {
+    public static IEnumerable<object[]> Builds => new[] { "MS43_FW065_BIN", "MS43_FW07_BIN" }
+        .Where(name => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name))).Select(name => new object[] { name });
+
     const uint Wired = 0x4047F, AscSpeed = 0x406F4;
     const ushort Clutch = 1 << 6, Braking = Clutch | (1 << 3) | (1 << 4);
 
-    static byte[] Image(bool enabled = true)
+    static byte[] Image(string build, bool enabled = true)
     {
-        var image = File.ReadAllBytes(Environment.GetEnvironmentVariable("MS43_FW065_BIN")!);
+        var image = File.ReadAllBytes(Environment.GetEnvironmentVariable(build)!);
         image[0x71360] = enabled ? (byte)1 : (byte)0;
         return image;
     }
 
-    static Machine Fourth(bool asc = true, bool enabled = true)
+    static Machine Fourth(string build, bool asc = true, bool enabled = true)
     {
-        var image = Image(enabled);
+        var image = Image(build, enabled);
         var m = V10Fixture.Boot(image, BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(0x6E3E2)));
         PutByte(m, 0x401AE, 4);
         PutByte(m, Wired, 90);
@@ -63,10 +66,10 @@ public sealed class AutoBlip065Tests
         Assert.Equal(0, m.Bus.Peek16(BlipAdd));
     }
 
-    [AutoBlip065Fact]
-    public void StartAndHoldUseTheSameLowerSpeedAndStopBelowTheMinimum()
+    [AutoBlip065Theory, MemberData(nameof(Builds))]
+    public void StartAndHoldUseTheSameLowerSpeedAndStopBelowTheMinimum(string build)
     {
-        var m = Fourth();
+        var m = Fourth(build);
         Receive(m, 29.9375);
         Tick(m);
         Stopped(m);
@@ -86,10 +89,10 @@ public sealed class AutoBlip065Tests
         Assert.Equal(90, Byte(m, Wired));
     }
 
-    [AutoBlip065Fact]
-    public void AConstantSpeedAtTwentyMillisecondsIsFreshButSilenceStopsAndCannotRetrigger()
+    [AutoBlip065Theory, MemberData(nameof(Builds))]
+    public void AConstantSpeedAtTwentyMillisecondsIsFreshButSilenceStopsAndCannotRetrigger(string build)
     {
-        var m = Fourth();
+        var m = Fourth(build);
         for (int i = 0; i < 10; i++)
         {
             Receive(m, 70);
@@ -114,8 +117,8 @@ public sealed class AutoBlip065Tests
         Assert.True(Flag(m, BlipOn));
     }
 
-    [AutoBlip065Fact]
-    public void AnInvalidFrameOrFaultDropsTheAdditionImmediately()
+    [AutoBlip065Theory, MemberData(nameof(Builds))]
+    public void AnInvalidFrameOrFaultDropsTheAdditionImmediately(string build)
     {
         foreach (var fault in new Action<Machine>[]
         {
@@ -127,7 +130,7 @@ public sealed class AutoBlip065Tests
             m => m.Bus.Poke16(0xFD9C, 0)
         })
         {
-            var m = Fourth();
+            var m = Fourth(build);
             Receive(m, 70);
             Tick(m);
             Assert.True(Flag(m, BlipOn));
@@ -138,14 +141,14 @@ public sealed class AutoBlip065Tests
         }
     }
 
-    [AutoBlip065Fact]
-    public void WiredOnlyCarsKeepTheirSpeedAndCanNeverRaisesTheWiredTarget()
+    [AutoBlip065Theory, MemberData(nameof(Builds))]
+    public void WiredOnlyCarsKeepTheirSpeedAndCanNeverRaisesTheWiredTarget(string build)
     {
-        var m = Fourth(asc: false);
+        var m = Fourth(build, asc: false);
         Tick(m);
         Assert.True(Flag(m, BlipOn));
         Assert.Equal(90 * 89 / 64, Byte(m, BlipTgt));
-        m = Fourth();
+        m = Fourth(build);
         Tick(m);
         Stopped(m);
         Receive(m, 110);
@@ -156,14 +159,14 @@ public sealed class AutoBlip065Tests
         Stopped(m);
     }
 
-    [AutoBlip065Fact]
-    public void TheOriginalSwitchBrakeAndGearConditionsStillApply()
+    [AutoBlip065Theory, MemberData(nameof(Builds))]
+    public void TheOriginalSwitchBrakeAndGearConditionsStillApply(string build)
     {
-        var m = Fourth(enabled: false);
+        var m = Fourth(build, enabled: false);
         Receive(m, 65);
         Tick(m);
         Stopped(m);
-        m = Fourth();
+        m = Fourth(build);
         foreach (ushort switches in new ushort[] { 0x18, Clutch, Clutch | 8, Clutch | 16 })
         {
             m.Bus.Poke16(0xFD2E, switches);
@@ -178,8 +181,8 @@ public sealed class AutoBlip065Tests
         Stopped(m);
     }
 
-    [AutoBlip065Fact]
-    public void FourthToThirdUnderBrakingFollowsCanWhileThePulseSpeedStillReadsHigh()
+    [AutoBlip065Theory, MemberData(nameof(Builds))]
+    public void FourthToThirdUnderBrakingFollowsCanWhileThePulseSpeedStillReadsHigh(string build)
     {
         // Only the blip switch is changed in flash. Both speed inputs come from the simulated car.
         const string drive = """
@@ -204,7 +207,7 @@ public sealed class AutoBlip065Tests
                 if (Flag(m, BlipOn) && m.Cycles / 24e6 is >= 18.6 and <= 19.5)
                     samples.Add((Byte(m, Wired), m.Bus.Peek16(AscSpeed) >> 7, Byte(m, BlipTgt)));
             });
-        var run = DriveRun.RunWithChecks(TestImages.AsFlashed(Image()), DriveParser.Parse(drive),
+        var run = DriveRun.RunWithChecks(TestImages.AsFlashed(Image(build)), DriveParser.Parse(drive),
             new DriveRunOptions(Observers: [Attach]));
         Assert.True(run.Verdict == RunVerdict.Pass, string.Join("; ", Verdict.Reasons(run.Checks, run.Coverage!)));
         Assert.True(samples.Count >= 70);

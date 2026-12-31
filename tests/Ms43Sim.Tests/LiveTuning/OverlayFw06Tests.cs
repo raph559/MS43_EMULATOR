@@ -24,7 +24,8 @@ public sealed class Fw06TheoryAttribute : TheoryAttribute
 /// 0D:0888, 0D:05B2 and 0D:06D6, expands W_BITMAP to 28 bytes (00E7A8..00E7C3, overflow slots 0..48), and
 /// integrates IDs 183 and 185 into the three-slot map switch (H4SW) when map switching is enabled.
 /// Firmware 0.6.1 (LTOV 11.3, magic 0xC0DE) keeps all of it and adds the four full-load VANOS setpoint curves
-/// (IDs 198..201) through 0D:0262. Firmware 0.6.5 adds fixed boost duty (ID 202) through 0D:022A.
+/// (IDs 198..201) through 0D:0262. Firmware 0.6.5 (LTOV 11.4, magic 0xC0DF) adds fixed boost duty (ID 202) through
+/// 0D:022A, and firmware 0.7 (LTOV 11.5, magic 0xC0E0) keeps the same 203 tables.
 /// </summary>
 public sealed class OverlayFw06Tests(ITestOutputHelper output)
 {
@@ -59,14 +60,16 @@ public sealed class OverlayFw06Tests(ITestOutputHelper output)
         new(201, 0x76080, 16,  8,  16, 1,  0x33B14, null),     // ip_cam_sp_e85_ex_fl__n
     ];
 
+    private static readonly ExtraMap FixedBoost = new(202, 0x7D994, 24, 16, 12, 1, 0x4435E, null);
+
     private sealed record Release(string Name, string Variable, int Header, ushort Magic, int Tables, ExtraMap[] Maps);
 
     private static readonly Release[] Releases =
     [
         new("0.6", "MS43_FW06_BIN", 0x020B, 0xC0DD, 198, ExtraMaps),
         new("0.6.1", "MS43_FW061_BIN", 0x030B, 0xC0DE, 202, [.. ExtraMaps, .. FullLoadVanos]),
-        new("0.6.5", "MS43_FW065_BIN", 0x040B, 0xC0DF, 203,
-            [.. ExtraMaps, .. FullLoadVanos, new(202, 0x7D994, 24, 16, 12, 1, 0x4435E, null)]),
+        new("0.6.5", "MS43_FW065_BIN", 0x040B, 0xC0DF, 203, [.. ExtraMaps, .. FullLoadVanos, FixedBoost]),
+        new("0.7", "MS43_FW07_BIN", 0x050B, 0xC0E0, 203, [.. ExtraMaps, .. FullLoadVanos, FixedBoost]),
     ];
 
     private static string? Donor => Environment.GetEnvironmentVariable("MS43_X001_BIN");
@@ -74,7 +77,7 @@ public sealed class OverlayFw06Tests(ITestOutputHelper output)
     private static Release[] Given => Releases.Where(r => !string.IsNullOrEmpty(PathOf(r))).ToArray();
     private static Release Of(string name) => Releases.Single(r => r.Name == name);
     internal static string? SkipReason => string.IsNullOrEmpty(Donor) || Given.Length == 0
-        ? "Set MS43_X001_BIN, and at least one of MS43_FW06_BIN, MS43_FW061_BIN or MS43_FW065_BIN." : null;
+        ? "Set MS43_X001_BIN, and at least one of MS43_FW06_BIN, MS43_FW061_BIN, MS43_FW065_BIN or MS43_FW07_BIN." : null;
 
     public static IEnumerable<object[]> Builds => Given.Select(r => new object[] { r.Name });
 
@@ -185,7 +188,7 @@ public sealed class OverlayFw06Tests(ITestOutputHelper output)
     [Fw06Theory, MemberData(nameof(Builds))]
     public void AirCounterUsesItsOwnHistoryAndBothPathsCallAmbientPressure(string build)
     {
-        if (build != "0.6.5") return;
+        if (Of(build).Tables <= 202) return;                                                 // corrected in 0.6.5
         var image = Image(Of(build));
         var m = V10Fixture.Boot(image, HkAddress(image));
         // A non-saturating sample used to skip the barometer. A cut used an unrelated R12 value.
