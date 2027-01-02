@@ -40,7 +40,10 @@ internal static class Fw07
 {
     public const ushort Slot1 = 0xA500, Slot2 = 0xA501, Slot3 = 0xA502;
     public const uint SlotWord = 0x41AB8, Busy = 0x41ABA, Menu = 0x41ABC, PedalSlot = 0x41AC6, Show = 0x41AC8, LaunchOffset = 0x41ACA,
-        Kept = 0x40492, WheelKey = 0x400B6;
+        Kept = 0x40492, WheelKey = 0x400B6, Gear = 0x401AC, Rpm = 0xE0E4, Rpm32 = 0x4007F, Torque = 0x40023;
+
+    /// <summary>The slot word and its complement where a reset leaves them.</summary>
+    public const uint Copy = 0xE7F8, CopyCheck = 0xE7FA;
 
     /// <summary>The layout 2 tables (slot 1, slot 2, slot 3, bytes) the tests name.</summary>
     public static readonly (int One, int Two, int Three, int Bytes)
@@ -109,6 +112,13 @@ internal static class Fw07
     {
         Run(m, 0xD5498, 0xD549C);
         return m.Cpu.R(12);
+    }
+
+    /// <summary>The start-up load of the slot's EEPROM record, with the read itself failing: what the RAM alone says.</summary>
+    public static void StartUp(Machine m)
+    {
+        m.Bus.Poke16(0xFD46, 0x20);
+        Run(m, 0xB04A0, 0xB04A4);
     }
 
     public static byte[] SelectSlot(Machine m, int slot) => Mutate(m, [0x6D, 13, (byte)slot]);
@@ -354,7 +364,14 @@ public sealed class OverlayFw07Tests
         PutByte(m, 0xFB58, 1);
         Expect(Fw07.Slot1);
         PutByte(m, 0xFB58, 0);
+        foreach (var asked in new byte[] { 2, 5 })   // the torque arbitration: raised by traction control, set by the gearbox
+        {
+            PutByte(m, Fw07.Torque, asked);
+            Expect(Fw07.Slot1);
+        }
+        PutByte(m, Fw07.Torque, 3);             // a limit asks for nothing
         Expect(Fw07.Slot3);
+        PutByte(m, Fw07.Torque, 0);
         m.Bus.Poke16(0xFD44, 0);
         Expect(Fw07.Slot3);
         m.Bus.Poke16(Fw07.SlotWord, Fw07.Slot2);
@@ -542,13 +559,131 @@ public sealed class OverlayFw07Tests
             Fw07.SwitchTick(m);
             Fw07.OpenSlot(m, 1);
             m.Bus.Poke16(0xE0E4, 900);
+            m.Bus.Poke16(0xFDFA, 4);            // it has failed, so they are in use
+            Assert.Equal([0xB1, 16], Fw07.SelectSlot(m, target));
+            m.Bus.Poke16(0xFDFA, 0);
             Assert.Equal([0xA0, (byte)target], Fw07.SelectSlot(m, target));
         }
     }
 
+    /// <summary>
+    /// Against the limits the stock limiter itself finds in the target slot, for each gear and gearbox. The tables of the
+    /// other gearbox would refuse every rpm, so reading one of them shows.
+    /// </summary>
+    [Fw07SwitchTheory, MemberData(nameof(SwitchBuilds))]
+    public void ASlotThatWouldCutTheEngineWaitsForTheRpmToDrop(string build)
+    {
+        foreach (var automatic in new[] { false, true })
+        foreach (var target in new[] { 1, 2, 3 })
+        foreach (var lowerHard in new[] { false, true })
+        {
+            var (soft, hard) = automatic ? (Fw07.SoftAutomatic, Fw07.HardAutomatic) : (Fw07.SoftManual, Fw07.HardManual);
+            var (otherSoft, otherHard) = automatic ? (Fw07.SoftManual, Fw07.HardManual) : (Fw07.SoftAutomatic, Fw07.HardAutomatic);
+            var image = Fw07.Image(build);
+            for (var slot = 0; slot < 3; slot++)
+            {
+                foreach (var table in new[] { soft, hard }) Fill(image, table, slot, _ => 250);
+                foreach (var table in new[] { otherSoft, otherHard }) Fill(image, table, slot, _ => 1);
+            }
+            Fill(image, lowerHard ? hard : soft, target - 1, i => (byte)(100 + 10 * i));
+            var (m, from) = (Fw07.Boot(image), target == 1 ? 2 : 1);
+            void Back()
+            {
+                m.Bus.Poke16(Fw07.SlotWord, Slots[from - 1]);
+                Fw07.OpenSlot(m, from);
+            }
+            m.Bus.Poke16(Fw07.Rpm, 3000);
+            foreach (var gear in new[] { 0, 1, 2, 3, 4, 5, 9 })
+            {
+                m.Bus.Poke16(Fw07.SlotWord, Slots[target - 1]);
+                var at = Limits(m, automatic, gear);
+                var limit = Math.Min(at.Soft, at.Hard);
+                Assert.Equal(100 + 10 * Math.Min(gear, 5), limit);
+                Back();
+                foreach (var rpm in new[] { limit, limit + 1, 255 })
+                {
+                    PutByte(m, Fw07.Rpm32, (byte)rpm);
+                    Assert.Equal([0xB1, 17], Fw07.SelectSlot(m, target));
+                    Assert.Equal(Slots[from - 1], m.Bus.Peek16(Fw07.SlotWord));
+                }
+                PutByte(m, Fw07.Rpm32, (byte)(limit - 1));
+                Assert.Equal([0xA0, (byte)target], Fw07.SelectSlot(m, target));
+            }
+            Back();
+            m.Bus.Poke16(0xF900, 0);                // engine stopped: nothing to cut
+            PutByte(m, Fw07.Rpm32, 255);
+            Assert.Equal([0xA0, (byte)target], Fw07.SelectSlot(m, target));
+        }
+    }
+
+    /// <summary>
+    /// The program of 0.7 with a calibration written on its own: erased where an original MS43X001 has nothing, an earlier
+    /// version's layout 1, and each byte of the stamp damaged.
+    /// </summary>
+    [Fw07SwitchTheory, MemberData(nameof(SwitchBuilds))]
+    public void ACalibrationWithoutSlotBanksKeepsTheEcuOnSlot1(string build)
+    {
+        var damages = new List<Action<byte[]>> { i => i.AsSpan(0x71400, 0x1530).Fill(0xFF), i => i[0x71474] = 1 };
+        for (var at = 0x71470; at < 0x71475; at++) { var place = at; damages.Add(i => i[place] ^= 0x40); }
+        foreach (var damage in damages)
+        {
+            var image = Fw07.Image(build);
+            damage(image);
+            var m = Fw07.Boot(image);
+            m.Bus.Poke16(Fw07.SlotWord, Fw07.Slot3);
+            m.Bus.Poke16(Fw07.Copy, Fw07.Slot3);
+            m.Bus.Poke16(Fw07.CopyCheck, unchecked((ushort)~Fw07.Slot3));
+            Fw07.StartUp(m);
+            Assert.Equal(Fw07.Slot1, m.Bus.Peek16(Fw07.SlotWord));
+            Assert.Equal(Fw07.Slot1, m.Bus.Peek16(Fw07.PedalSlot));
+            Assert.Equal(0, m.Bus.Peek16(Fw07.Show));
+            Assert.Equal(0xA1, Byte(m, Fw07.Kept + 1));
+            Fw07.OpenSlot(m, 1);
+            foreach (var slot in new[] { 2, 3 }) Assert.Equal([0xB1, 18], Fw07.SelectSlot(m, slot));
+
+            // Neither menu opens: + held on the wheel, then both brake switches with the engine stopped.
+            PutByte(m, Fw07.WheelKey, 2);
+            Fw07.SwitchTick(m, 250);
+            Assert.Equal(0, m.Bus.Peek16(Fw07.Menu));
+            m.Bus.Poke16(0xF900, 0);
+            m.Bus.Poke16(0xFD2E, 0x18);
+            Fw07.SwitchTick(m, 550);
+            Assert.Equal(0, m.Bus.Peek16(Fw07.Menu));
+            Assert.Equal(Fw07.Slot1, m.Bus.Peek16(Fw07.SlotWord));
+        }
+    }
+
+    [Fw07SwitchTheory, MemberData(nameof(SwitchBuilds))]
+    public void AtStartUpTheRamWinsThenTheCheckedCopy(string build)
+    {
+        ushort Start(ushort ram, ushort copy, ushort check)
+        {
+            var m = Fw07.Boot(Fw07.Image(build));
+            m.Bus.Poke16(Fw07.SlotWord, ram);
+            m.Bus.Poke16(Fw07.Copy, copy);
+            m.Bus.Poke16(Fw07.CopyCheck, check);
+            Fw07.StartUp(m);
+            var slot = m.Bus.Peek16(Fw07.SlotWord);
+            Assert.Equal(slot, m.Bus.Peek16(Fw07.PedalSlot));
+            Assert.Equal(slot, m.Bus.Peek16(Fw07.Copy));
+            Assert.Equal((ushort)~slot, m.Bus.Peek16(Fw07.CopyCheck));
+            Assert.Equal(slot - 0xA500 + 0xA1, Byte(m, Fw07.Kept + 1));
+            return slot;
+        }
+        foreach (var slot in Slots)
+        {
+            Assert.Equal(slot, Start(0, slot, (ushort)~slot));                  // a reset: the start-up memory test cleared the slot
+            Assert.Equal(slot, Start(slot, Fw07.Slot2, unchecked((ushort)~Fw07.Slot2)));
+            Assert.Equal(Fw07.Slot1, Start(0, slot, (ushort)(~slot ^ 0x100)));  // power was lost
+        }
+        Assert.Equal(Fw07.Slot1, Start(0, 0xA503, unchecked((ushort)~0xA503)));
+        Assert.Equal(Fw07.Slot1, Start(0, 0, 0));
+        Assert.Equal(Fw07.Slot1, Start(0, 0, 0xFFFF));
+    }
+
     /// <summary>The steering-wheel menu of firmware 0.5 on, with what 0.7 makes it wait for.</summary>
     [Fw07WheelFact]
-    public void TheWheelWaitsForACutAndForTheFuel()
+    public void TheWheelWaitsForACutTheRpmAndTheFuel()
     {
         void Ticks(Machine m, int count, byte key = 7) { PutByte(m, Fw07.WheelKey, key); Fw07.SwitchTick(m, count); }
         void Choose(Machine m)
@@ -570,6 +705,19 @@ public sealed class OverlayFw07Tests
         Assert.Equal(0, m.Bus.Peek16(Fw07.Menu));
 
         var image = Fw07.Image("MS43_FW07_BIN");
+        Fill(image, Fw07.SoftManual, 1, _ => 100);
+        m = Fw07.Boot(image);
+        Ticks(m, 1);
+        PutByte(m, Fw07.Rpm32, 100);            // at slot 2's limit
+        Choose(m);
+        Ticks(m, 20, 2);
+        Assert.Equal(Fw07.Slot1, m.Bus.Peek16(Fw07.SlotWord));
+        Assert.Equal(3, m.Bus.Peek16(Fw07.Menu));
+        PutByte(m, Fw07.Rpm32, 99);
+        Ticks(m, 1);
+        Assert.Equal(Fw07.Slot2, m.Bus.Peek16(Fw07.SlotWord));
+
+        image = Fw07.Image("MS43_FW07_BIN");
         image[Fw07.Fuel.Two] ^= 0x20;
         m = Fw07.Boot(image);
         Ticks(m, 1);
@@ -661,6 +809,112 @@ public sealed class OverlayFw07Tests
         }
     }
 
+    /// <summary>The dispatcher of the three launch features, from its stock call at 0D:8754.</summary>
+    static int Features(Machine m, bool automatic, ushort switches, byte speed = 0, byte pedal = 100, byte cruise = 0)
+    {
+        OverlayFeatureTests.Inputs(m, speed, pedal, cruise: cruise);
+        m.Bus.Poke16(0xFD2E, switches);
+        m.Bus.Poke16(0xFD9C, (ushort)(automatic ? 1 : 0));
+        Fw07.Run(m, 0xD8754, 0xD8758, 40_000);
+        return m.Bus.Peek16(Flags) & 7;
+    }
+
+    [Fw07Theory, MemberData(nameof(Builds))]
+    public void AnAutomaticLaunchesOnTheBrakeAndNeverRunsNoLiftShift(string build)
+    {
+        const ushort clutch = 0x40, both = 0x18, all = 0x58;
+        foreach (var slot in Some(build))
+        {
+            var image = Fw07.Image(build);
+            for (var s = 1; s <= (Fw07.IsSwitched(build) ? 3 : 1); s++)
+            {
+                (image[Fw07.GroupByte(124, 0, s)], image[Fw07.GroupByte(124, 1, s)], image[Fw07.GroupByte(124, 2, s)]) = (1, 30, 100);
+                (image[Fw07.GroupByte(125, 0, s)], image[Fw07.GroupByte(125, 1, s)], image[Fw07.GroupByte(125, 2, s)]) = (1, 10, 50);
+                image[Fw07.GroupByte(139, 0, s)] = (byte)(s == slot ? 1 : 0);
+            }
+            var m = InSlot(image, slot);
+            Assert.Equal(0, Features(m, true, clutch));
+            Assert.Equal(1, Features(m, true, both));
+            Assert.Equal(1, Features(m, true, 0));
+            // It ends at 30 km/h with the pedal down and the bit no-lift shift reads set: the P/N switch here, the clutch on a manual.
+            Assert.Equal(0, Features(m, true, clutch, speed: 30));
+            Assert.Equal(0, Features(m, true, clutch, speed: 30));
+            Assert.Equal(1, Features(m, false, both));
+            Assert.Equal(2, Features(m, false, clutch, speed: 30));
+            Assert.Equal(0, Features(m, false, 0, speed: 30));
+            if (slot == 1 && !Fw07.IsSwitched(build)) continue;
+
+            m.Bus.Poke16(Fw07.SlotWord, Fw07.Slot2);            // armed by the clutch: as stock, never on an automatic
+            Assert.Equal(0, Features(m, true, all));
+            Assert.Equal(1, Features(m, false, all));
+        }
+    }
+
+    /// <summary>With the clutch as contact the dispatcher and the features do what the original program does.</summary>
+    [Fw07Theory, MemberData(nameof(Builds))]
+    public void WithTheClutchTheLaunchFeaturesMatchTheOriginalProgram(string build)
+    {
+        var donor = Environment.GetEnvironmentVariable("MS43_X001_BIN");
+        if (string.IsNullOrEmpty(donor)) return;
+        var random = new Random(7);
+        var seen = new HashSet<(bool, int)>();
+        for (var tune = 0; tune < 24; tune++)
+        {
+            var settings = new byte[23];                        // 1343h belongs to the overboost settings
+            random.NextBytes(settings);
+            // Modes, then speeds and pedal thresholds the inputs below cross.
+            foreach (var at in new[] { 0, 8 }) (settings[at], settings[at + 1], settings[at + 2]) = ((byte)random.Next(3), (byte)random.Next(4), (byte)random.Next(4));
+            (settings[16], settings[17]) = ((byte)random.Next(2), (byte)random.Next(4));
+            var machines = new[] { File.ReadAllBytes(donor), Fw07.Image(build) }.Select(image =>
+            {
+                settings.CopyTo(image, 0x7132C);
+                return Fw07.Boot(image);
+            }).ToArray();
+            machines[1].Bus.Poke16(Fw07.SlotWord, Fw07.Slot1);
+            for (var step = 0; step < 120; step++)
+            {
+                var (automatic, switches, speed, pedal, key, sport, rpm) = (tune % 2 == 1, (ushort)(random.Next(8) << 3 | random.Next(2) << 6),
+                    (byte)random.Next(4), (byte)random.Next(4), (byte)random.Next(8), (ushort)(random.Next(2) << 1), (byte)random.Next(256));
+                var results = machines.Select(m =>
+                {
+                    OverlayFeatureTests.Inputs(m, speed, pedal, cruise: key, rpm: rpm);
+                    m.Bus.Poke16(0xFD18, sport);
+                    m.Bus.Poke16(0xFD2E, switches);
+                    m.Bus.Poke16(0xFD9C, (ushort)(automatic ? 1 : 0));
+                    m.Bus.Poke16(0xFD2A, 0);
+                    m.Bus.Poke16(0xE3B0, 0);
+                    Fw07.Run(m, 0xD8754, 0xD8758, 40_000);
+                    return (Active: m.Bus.Peek16(Flags) & 7, Limit: Byte(m, 0x400BE), Bit: m.Bus.Peek16(0xFD2A), Time: m.Bus.Peek16(0xE3B0));
+                }).ToArray();
+                Assert.Equal(results[0], results[1]);
+                seen.Add((automatic, results[0].Active));
+            }
+        }
+        foreach (var (automatic, active) in new[] { (false, 0), (false, 1), (false, 2), (false, 4), (true, 0), (true, 4) })
+            Assert.Contains((automatic, active), seen);
+        Assert.DoesNotContain((true, 1), seen);
+        Assert.DoesNotContain((true, 2), seen);
+    }
+
+    /// <summary>Flash that was never written reads as the stock behaviour: the clutch, and no launch rpm from the wheel.</summary>
+    [Fw07Theory, MemberData(nameof(Builds))]
+    public void ErasedLaunchSettingsLeaveTheClutchAndTheWheelAlone(string build)
+    {
+        foreach (var slot in Some(build))
+        {
+            var image = Fw07.Image(build);
+            (image[Fw07.GroupByte(124, 0, slot)], image[Fw07.GroupByte(124, 1, slot)], image[Fw07.GroupByte(124, 2, slot)]) = (1, 30, 100);
+            for (var at = 0; at < 8; at++) image[Fw07.GroupByte(139, at, slot)] = 0xFF;
+            var m = InSlot(image, slot);
+            Assert.Equal(0, Features(m, true, 0x18));
+            Assert.Equal(0, Features(m, false, 0x18));
+            Assert.Equal(1, Features(m, false, 0x40));
+            m.Bus.Poke16(Fw07.Rpm, 3000);
+            foreach (var key in new byte[] { 7, 2, 7, 2, 7 }) { PutByte(m, Fw07.WheelKey, key); PopsWindowTests.Tick(m); }
+            Assert.Equal(0, Byte(m, Fw07.LaunchOffset));
+        }
+    }
+
     [Fw07Theory, MemberData(nameof(Builds))]
     public void TheLaunchLimitHoldsOnBothGearboxes(string build)
     {
@@ -697,6 +951,7 @@ public sealed class OverlayFw07Tests
             image[slot == 1 ? Fw07.SoftAutomatic.One : Fw07.SoftAutomatic.Three] = 140;
             var m = InSlot(image, slot);
             m.Bus.Poke16(Fw07.LaunchOffset, 0);
+            m.Bus.Poke16(Fw07.Rpm, 3000);
             void Keys(params byte[] keys) { foreach (var key in keys) { PutByte(m, Fw07.WheelKey, key); PopsWindowTests.Tick(m); } }
             int Launch(bool automatic = false) { m.Bus.Poke16(Flags, (ushort)(m.Bus.Peek16(Flags) | 1)); return Limits(m, automatic, 0).Soft; }
 
@@ -719,6 +974,12 @@ public sealed class OverlayFw07Tests
             for (var i = 0; i < 80; i++) Keys(3, 7);
             Assert.Equal(125 - 62, Launch());               // 1,984 rpm each way
             Assert.Equal(-62, (sbyte)Byte(m, Fw07.LaunchOffset));
+            m.Bus.Poke16(Flags, 0);
+            Keys(7);
+            Assert.Equal(-62, (sbyte)Byte(m, Fw07.LaunchOffset));
+            m.Bus.Poke16(Fw07.Rpm, 0);                      // the engine stopped: the next start has the tune's own rpm
+            Keys(7);
+            Assert.Equal(0, Byte(m, Fw07.LaunchOffset));
         }
     }
 
@@ -748,6 +1009,7 @@ public sealed class OverlayFw07Tests
         // No step set: the wheel does nothing.
         var off = InSlot(Fw07.Image(build), 1);
         off.Bus.Poke16(Fw07.LaunchOffset, 0);
+        off.Bus.Poke16(Fw07.Rpm, 3000);
         off.Bus.Poke16(Flags, 1);
         foreach (var key in new byte[] { 2, 7, 2, 7, 3, 7 }) { PutByte(off, Fw07.WheelKey, key); PopsWindowTests.Tick(off); }
         Assert.Equal(0, Byte(off, Fw07.LaunchOffset));
@@ -785,15 +1047,49 @@ public sealed class OverlayFw07Tests
         Assert.Equal($"MS43X001 live overlay 0.7 ({kind})", ProgramIdentity.Name(TestImages.AsFlashed(Fw07.Image(build)).Image));
     }
 
+    /// <summary>The app's session and slot change as drive lines, with the key on or the engine idling.</summary>
+    static string Choose(int from, int to) => $"""
+        {LiveOverlay.KLineSend([0x6D, 10, 0x11, 0x22, 0x33, 0x44, (byte)from])}
+        0.5 {(from == 1 ? "on" : "idle")}
+        {LiveOverlay.KLineSend([0x6D, 13, 0x11, 0x22, 0x33, 0x44, 0, 0, 0, 0, (byte)to])}
+        """;
+
+    /// <summary>
+    /// A slot change, then the stock trap handler's own restart (00:3064) before any key-off could write the EEPROM. The
+    /// start-up memory test runs in full, and every frame after it has the slot.
+    /// </summary>
+    [Fw07SwitchTheory, MemberData(nameof(SwitchBuilds))]
+    public void AResetBeforeTheKeyOffKeepsTheSlot(string build)
+    {
+        var drive = $"""
+            drive reset
+            start blank
+            set coolant=90 oil=90 intake=33 ambient=20
+            2 on
+            {Choose(1, 3)}
+            4 on
+            1.5 crank rpm=200
+            2 idle
+            """;
+        var samples = new List<(int Resets, double Seconds, ushort Slot, ushort Pedal)>();
+        void Attach(DriveContext context) => context.PowerCycleStarted += (machine, _) => machine.OnInstruction(0xD549C, m =>
+        {
+            var (seconds, resets) = (m.Cycles / 24e6, m.SoftwareResets + m.WatchdogResets);
+            samples.Add((resets, seconds, m.Bus.Peek16(Fw07.SlotWord), m.Bus.Peek16(Fw07.PedalSlot)));
+            if (resets == 0 && seconds > 3.5) m.Cpu.Jump(0x00, 0x3064);
+        });
+        DriveRun.RunWithChecks(TestImages.AsFlashed(Fw07.Image(build)), DriveParser.Parse(drive),
+            new DriveRunOptions(Machine: new MachineOptions { ModelFlashChip = true }, Observers: [Attach]));
+
+        Assert.Equal([Fw07.Slot1, Fw07.Slot3], samples.Where(s => s.Resets == 0).Select(s => s.Slot).Distinct());
+        var after = samples.Where(s => s.Resets == 1).ToArray();
+        Assert.True(after.Length > 200 && after[^1].Seconds > 9, $"{after.Length} frames to {after.LastOrDefault().Seconds:0.0} s");
+        Assert.All(after, s => Assert.Equal((Fw07.Slot3, Fw07.Slot3), (s.Slot, s.Pedal)));
+    }
+
     [Fw07SwitchTheory, MemberData(nameof(SwitchBuilds))]
     public void TheSlotInUseAtKeyOffIsTheOneAtTheNextKeyOn(string build)
     {
-        static string Send(byte[] frame) => LiveOverlay.KLineSend(frame);
-        static string Choose(int from, int to) => $"""
-            {Send([0x6D, 10, 0x11, 0x22, 0x33, 0x44, (byte)from])}
-            0.5 {(from == 1 ? "on" : "idle")}
-            {Send([0x6D, 13, 0x11, 0x22, 0x33, 0x44, 0, 0, 0, 0, (byte)to])}
-            """;
         // Slot 3 with the engine stopped, slot 2 while it idles, then the whole after-run and a second start.
         var drive = $"""
             drive kept-slot

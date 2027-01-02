@@ -60,8 +60,10 @@ calculation only. Actual rev matching needs vehicle feedback.
 build, `MS43_FW07_PEDAL_BIN` to the pedal build and `MS43_FW07_SINGLE_BIN` to the single-slot
 build; each test runs on the builds that are given. It checks the limits, cut type, pedal
 tables, fuel and settings of each slot, the slot change from the app and every reason to refuse
-it, launch control on the brake and its rpm from the wheel, and a whole key cycle that has to
-start again in the slot last used.
+it, launch control on the brake with both gearboxes and its rpm from the wheel, and a calibration
+that lacks the slots. Two whole drives, one with a key cycle and one with a reset, have to start
+again in the slot last used. With `MS43_X001_BIN` set, the pedal tables and the launch features are
+also compared with the original program.
 
 ## What you need
 
