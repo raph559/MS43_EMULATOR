@@ -5,8 +5,9 @@ namespace Ms43Sim.Core;
 /// <summary>
 /// Builds a drive's <see cref="Coverage"/> (design §7, plan 4 Task 10). Benign, per R4: the read of
 /// ESFR F024h (XPERCON, plain storage on a C167CR), the byte writes to physical 0x4286C (plan 2's write
-/// beyond the 8 KiB RAM window; a real flash ignores a lone write), the 3Bh frames after a key-off (the
-/// after-run's shutdown handshake) and the detected faults <see cref="FaultMemory.Explanation"/> explains.
+/// beyond the 8 KiB RAM window; a real flash ignores a lone write), the pressure sensor's mark an ECU writes
+/// once in its life (<see cref="BenignAccesses"/>), the 3Bh frames after a key-off (the after-run's shutdown
+/// handshake) and the detected faults <see cref="FaultMemory.Explanation"/> explains.
 /// Everything else the run touched that is not modelled, and every stored fault not on
 /// <see cref="AllowedFaults"/>, makes the run incomplete.
 /// </summary>
@@ -60,6 +61,7 @@ internal static class DriveCoverage
     {
         var benign = new List<string>();
         var unmodelled = new List<string>();
+        long sensorMark = 0;
         foreach (var access in r.Inventory.GroupBy(a => (a.Area, a.Address, a.Kind)))
         {
             var first = access.First();
@@ -67,11 +69,15 @@ internal static class DriveCoverage
             var line = $"{first.Area} {first.Address:X4}h {first.Name} {first.Kind.ToString().ToLowerInvariant()} ×{count:N0}, first at {Cpu(first.FirstPc)}";
             if (first is { Area: AccessArea.Esfr, Address: 0xF024, Kind: AccessKind.Read })
                 benign.Add($"{line}: XPERCON, plain storage on a C167CR (plan 1)");
+            else if (access.All(BenignAccesses.IsSensorMarkWrite))
+                sensorMark += count;
             else
                 unmodelled.Add(line);
         }
         foreach (var ((address, pc), count) in watch.BenignFlashWrites.OrderBy(w => w.Key.Address))
             benign.Add($"{count:N0} byte writes to physical flash {address:X5}h from {Cpu(pc)}: a write beyond the 8 KiB RAM window; a real flash ignores a lone write (R4)");
+        if (sensorMark > 0)
+            benign.Add($"{sensorMark:N0} flash commands from the boot block's own routine: the mark of the ambient pressure sensor (03EECh to 03EF1h), which an ECU writes once, at its first key-off; this bin's boot block never ran in one");
         unmodelled.AddRange(watch.Unmodelled.Select(u => $"{u.Key} ×{u.Value:N0}"));
         if (watch.ShutdownFrames > 0)
             benign.Add($"{watch.ShutdownFrames:N0} 3Bh frames after a key-off: the after-run's shutdown handshake (R4)");

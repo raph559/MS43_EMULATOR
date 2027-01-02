@@ -1047,6 +1047,33 @@ public sealed class OverlayFw07Tests
         Assert.Equal($"MS43X001 live overlay 0.7 ({kind})", ProgramIdentity.Name(TestImages.AsFlashed(Fw07.Image(build)).Image));
     }
 
+    /// <summary>
+    /// An ECU that never ran writes which pressure sensor it has into its boot block at its first key-off, as BMW's own
+    /// program does. That is no fault of the firmware, and an ECU that has run does not do it.
+    /// </summary>
+    [Fw07Theory, MemberData(nameof(Builds))]
+    public void AnEcusFirstKeyOffPassesWithAndWithoutItsSensorMark(string build)
+    {
+        const string drive = """
+            drive first-key-off
+            start blank
+            set coolant=90 oil=90 intake=33 ambient=20 clock=60
+            3 on
+            1.5 crank rpm=200
+            10 idle
+            15 off
+            """;
+        foreach (var hasRun in new[] { false, true })
+        {
+            var image = Fw07.Image(build);
+            Assert.All(image[0x3EEC..0x3EF2], b => Assert.Equal(0xFF, b));
+            if (hasRun) image.AsSpan(0x3EEC, 6).Fill(0xA5);
+            var result = DriveRun.RunWithChecks(TestImages.AsFlashed(image), DriveParser.Parse(drive));
+            Assert.True(result.Verdict == RunVerdict.Pass, string.Join("; ", Verdict.Reasons(result.Checks, result.Coverage!)));
+            Assert.Equal(!hasRun, result.Coverage!.BenignNotes.Any(note => note.Contains("pressure sensor")));
+        }
+    }
+
     /// <summary>The app's session and slot change as drive lines, with the key on or the engine idling.</summary>
     static string Choose(int from, int to) => $"""
         {LiveOverlay.KLineSend([0x6D, 10, 0x11, 0x22, 0x33, 0x44, (byte)from])}

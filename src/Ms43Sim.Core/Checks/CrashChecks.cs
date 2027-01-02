@@ -9,7 +9,8 @@ namespace Ms43Sim.Core;
 /// software reset that ends a Restarted power cycle is the firmware's restart, not a finding: the relay
 /// dropped with the key on at the end of a power-down write the key-off began, and the run stops at that
 /// reset (plan 5 Task 6 and its final review I1);</item>
-/// <item>execution: an instruction fetched from erased flash, or from outside flash;</item>
+/// <item>execution: an instruction fetched from erased flash, or from outside flash, except the boot block's
+/// own flash routine in RAM (<see cref="BenignAccesses.IsBootBlockRoutine"/>): what it writes is judged as such;</item>
 /// <item>boot: a power cycle with the key on that has not reached the handover (0E:366A) 1 s after power-on;</item>
 /// <item>checksums: read 10 s after the main loop started with the key on and at the power cycle's
 /// end: FD26 &amp; 00E0h ≠ 0 (a checksum failed), E7E9 = 08h or 0Ah (the last error), F8F4 &amp; 18C6h ≠ 0
@@ -83,17 +84,17 @@ public static class CrashChecks
         protected override void Start(Machine machine, int index)
         {
             Exercise();
-            machine.Events.Added += Fetched;
+            machine.Events.Added += e => Fetched(machine, e);
         }
 
-        void Fetched(SimEvent e)
+        void Fetched(Machine machine, SimEvent e)
         {
             switch (e)
             {
                 case ErasedFlashExecutionEvent erased:
                     Find($"erased@{erased.Pc:X}", $"an instruction fetched from erased flash at {Address(erased.Pc)}");
                     break;
-                case CodeOutsideFlashEvent outside:
+                case CodeOutsideFlashEvent outside when !BenignAccesses.IsBootBlockRoutine(machine, outside.Pc):
                     Find($"outside@{outside.Pc:X}", $"an instruction fetched outside flash at {Address(outside.Pc)}");
                     break;
             }
